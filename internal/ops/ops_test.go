@@ -3,6 +3,7 @@ package ops_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/heidihowilson/skillscope/internal/harness"
@@ -63,6 +64,36 @@ func TestCopyAndDelete(t *testing.T) {
 	}
 	if _, err := os.Stat(srcPath); !os.IsNotExist(err) {
 		t.Error("delete did not remove source file")
+	}
+}
+
+// TestCopyRefusesSymlinkedSource makes sure ops.copyFile bails out when its
+// source is a symlink. Without this guard, a hostile skill dir could plant a
+// symlink → /etc/passwd and have skillscope happily copy that anywhere.
+func TestCopyRefusesSymlinkedSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation on Windows requires elevation")
+	}
+	srcDir := t.TempDir()
+	target := filepath.Join(srcDir, "target.md")
+	if err := os.WriteFile(target, []byte("real"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(srcDir, "linky")
+	if err := os.Mkdir(linkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(linkDir, "SKILL.md")
+	if err := os.Symlink(target, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	destDir := t.TempDir()
+	rec := scan.SkillRecord{Name: "linky", Path: linkPath}
+	dest := harness.Scope{Path: destDir}
+
+	if err := ops.Copy(rec, dest); err == nil {
+		t.Error("expected error copying symlinked source, got nil")
 	}
 }
 
