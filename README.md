@@ -121,9 +121,11 @@ boots the TUI pointed at `testdata/`.
 | `c` | copy to scope (numbered picker, then `1`–`9`) |
 | `m` | move to scope (same picker) |
 | `d` | delete (confirm with `y`) |
-| `y` | yank skill path |
+| `y` | yank skill path to clipboard |
 
 Picker shortcut: e.g. `c 3` = "copy to scope 3."
+
+Yank requires a working system clipboard. macOS and Windows work out of the box; Linux needs `xclip` or `wl-copy` (X11 or Wayland respectively).
 
 ## Flags
 

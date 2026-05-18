@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/heidihowilson/skillscope/internal/harness"
@@ -455,7 +456,11 @@ func (m *Model) yankPath() (tea.Model, tea.Cmd) {
 	if sk == nil {
 		return m, nil
 	}
-	m.StatusMsg = "yanked: " + sk.Path
+	if err := clipboard.WriteAll(sk.Path); err != nil {
+		m.StatusMsg = "yank failed: " + err.Error()
+	} else {
+		m.StatusMsg = "yanked: " + sk.Path
+	}
 	return m, nil
 }
 
