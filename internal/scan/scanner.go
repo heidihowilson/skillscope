@@ -121,27 +121,38 @@ func parseSkill(path string, scope harness.Scope, mtime time.Time) SkillRecord {
 	return rec
 }
 
-// parseFrontmatter splits YAML front matter from markdown body.
+// parseFrontmatter splits YAML front matter from markdown body. Tolerates a
+// leading UTF-8 BOM, CRLF / CR line endings, and trailing whitespace on the
+// `---` delimiter lines — i.e. anything Notepad / git autocrlf / hand-edited
+// files on Windows would produce.
 func parseFrontmatter(content string) (map[string]any, string, error) {
-	const delim = "---"
-	if !strings.HasPrefix(content, delim) {
+	// 1. Strip optional UTF-8 BOM.
+	content = strings.TrimPrefix(content, "\ufeff")
+	// 2. Normalise line endings — CRLF and bare CR both → LF.
+	if strings.ContainsAny(content, "\r") {
+		content = strings.ReplaceAll(content, "\r\n", "\n")
+		content = strings.ReplaceAll(content, "\r", "\n")
+	}
+
+	lines := strings.Split(content, "\n")
+	if len(lines) == 0 || strings.TrimRight(lines[0], " \t") != "---" {
 		return nil, content, nil
 	}
-	rest := content[3:]
-	// Skip optional newline after opening ---
-	rest = strings.TrimPrefix(rest, "\n")
 
-	end := strings.Index(rest, "\n---")
-	if end == -1 {
-		// Try without leading newline (e.g. "---\n...\n---\n")
-		if idx := strings.Index(rest, "---"); idx == 0 {
-			return nil, content, nil
+	// Find the closing `---` line (any trailing whitespace OK).
+	closeIdx := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimRight(lines[i], " \t") == "---" {
+			closeIdx = i
+			break
 		}
+	}
+	if closeIdx == -1 {
 		return nil, content, fmt.Errorf("unclosed frontmatter")
 	}
 
-	fmRaw := rest[:end]
-	body := strings.TrimPrefix(rest[end+4:], "\n")
+	fmRaw := strings.Join(lines[1:closeIdx], "\n")
+	body := strings.Join(lines[closeIdx+1:], "\n")
 
 	var fm map[string]any
 	if err := yaml.Unmarshal([]byte(fmRaw), &fm); err != nil {
