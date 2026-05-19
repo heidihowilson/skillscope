@@ -286,10 +286,10 @@ func renderDetail(name string, recs []scan.SkillRecord, width, height int) strin
 
 // renderPair wraps both sides of a pair to colW, then emits one or more
 // aligned rows. Each row includes a gutter marker that indicates the op.
+// For OpChanged we run an intra-line character diff so the user can see
+// *which* characters differ — removed chars on the left side glow red,
+// added chars on the right side glow green.
 func renderPair(p DiffPair, colW int) []string {
-	leftLines := wrapLines(p.Left, colW)
-	rightLines := wrapLines(p.Right, colW)
-
 	var leftMarker, rightMarker string
 	var leftStyle, rightStyle lipgloss.Style
 
@@ -298,21 +298,33 @@ func renderPair(p DiffPair, colW int) []string {
 	delStyle := lipgloss.NewStyle().Foreground(ui.ColorError)
 	chgStyle := lipgloss.NewStyle().Foreground(ui.ColorShadow)
 
+	var leftLines, rightLines []string
 	switch p.Op {
 	case OpEqual:
 		leftMarker, rightMarker = " ", " "
 		leftStyle, rightStyle = base, base
+		leftLines = wrapLines(p.Left, colW)
+		rightLines = wrapLines(p.Right, colW)
 	case OpChanged:
 		leftMarker, rightMarker = "~", "~"
-		leftStyle, rightStyle = chgStyle, chgStyle
+		// Intra-line spans are already styled — don't apply chgStyle on
+		// top or it'd flatten the per-character colors.
+		leftStyle, rightStyle = base, base
+		leftStyled, rightStyled := renderIntraline(p.Left, p.Right, delStyle, addStyle, chgStyle)
+		leftLines = wrapLines(leftStyled, colW)
+		rightLines = wrapLines(rightStyled, colW)
 	case OpDelete:
 		leftMarker, rightMarker = "-", " "
 		leftStyle = delStyle
 		rightStyle = base
+		leftLines = wrapLines(p.Left, colW)
+		rightLines = wrapLines(p.Right, colW)
 	case OpInsert:
 		leftMarker, rightMarker = " ", "+"
 		leftStyle = base
 		rightStyle = addStyle
+		leftLines = wrapLines(p.Left, colW)
+		rightLines = wrapLines(p.Right, colW)
 	}
 
 	n := len(leftLines)
@@ -372,6 +384,33 @@ func padCell(content string, style lipgloss.Style, width int) string {
 		pad = 0
 	}
 	return styled + strings.Repeat(" ", pad)
+}
+
+// renderIntraline runs a char-level diff between left and right and
+// returns each side as a styled, ANSI-coloured string. The wrapper layer
+// (wordwrap) is ANSI-aware so wrap-width still works.
+//
+// Common runs render in the parent's "changed" tint so the eye still
+// notices the row is part of a diff. Removed-from-left runs render with
+// delStyle; added-on-right runs render with addStyle.
+func renderIntraline(left, right string, delStyle, addStyle, baseChg lipgloss.Style) (string, string) {
+	segs := AlignChars(left, right)
+	delHi := delStyle.Bold(true).Underline(true)
+	addHi := addStyle.Bold(true).Underline(true)
+
+	var lb, rb strings.Builder
+	for _, s := range segs {
+		switch s.Op {
+		case OpEqual:
+			lb.WriteString(baseChg.Render(s.Text))
+			rb.WriteString(baseChg.Render(s.Text))
+		case OpDelete:
+			lb.WriteString(delHi.Render(s.Text))
+		case OpInsert:
+			rb.WriteString(addHi.Render(s.Text))
+		}
+	}
+	return lb.String(), rb.String()
 }
 
 // wrapLines word-wraps s to width, returning the wrap-lines. Empty input
