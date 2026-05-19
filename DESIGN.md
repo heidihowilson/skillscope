@@ -99,3 +99,67 @@ reflects the change without a manual `R`.
 support a no-TUI `--json` mode that reuses the scanner directly. That mode
 exists so future tooling (CI checks, completion scripts, agentic skills
 about skills) doesn't need to scrape a TUI.
+
+## Extending
+
+The two registries above are skillscope's public plugin contract.
+Existing implementations live next to the interface they satisfy, so
+"how do I add one" is one short story for each surface.
+
+**Adding a harness.** Implement `harness.Harness` (`internal/harness/harness.go`)
+in a new `internal/harness/<id>/` package and call `harness.Register(h{})`
+from `init()`:
+
+```go
+package myharness
+
+import "github.com/heidihowilson/skillscope/internal/harness"
+
+type h struct{}
+
+func (h) ID() string                                 { return "myharness" }
+func (h) Name() string                               { return "My Harness" }
+func (h) Color() lipgloss.Color                      { return "#888888" }
+func (h) Scopes(ctx harness.Context) []harness.Scope { /* ... */ }
+
+func init() { harness.Register(h{}) }
+```
+
+Then add a blank import in `cmd/skillscope/main.go`. That's the whole
+wiring — the scanner, the views, the ops layer all pick it up by
+iterating `harness.All()`.
+
+**Adding a view.** Implement `app.View` (`internal/app/model.go`) in a
+new `internal/view/<id>/` package and call `app.RegisterView(v{})` from
+`init()`:
+
+```go
+package myview
+
+import (
+    tea "github.com/charmbracelet/bubbletea"
+    "github.com/heidihowilson/skillscope/internal/app"
+)
+
+type v struct{}
+
+func (v) ID() string                                          { return "myview" }
+func (v) Name() string                                        { return "My View" }
+func (v) KeyHint() string                                     { return "4" }
+func (v) Init(m *app.Model) tea.Cmd                           { return nil }
+func (v) Update(m *app.Model, msg tea.Msg) (app.View, tea.Cmd) { /* ... */ }
+func (v) Render(m *app.Model, width, height int) string       { /* ... */ }
+func (v) Navigate(m *app.Model, dir int)                      { /* ... */ }
+func (v) Selected(m *app.Model) *scan.SkillRecord             { /* ... */ }
+
+func init() { app.RegisterView(v{}) }
+```
+
+Same blank-import step in `cmd/skillscope/main.go`. The tab bar, the
+keymap, the preview pane and the op overlays all key off the `View`
+methods — there's no central switch.
+
+Both interfaces are treated as stable for the 1.x line: new methods may
+be added in a minor version only if they can be safely defaulted via an
+embedded helper type; any signature change to an existing method is a
+major-version break.

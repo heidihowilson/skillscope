@@ -12,6 +12,8 @@ const (
 	Plugin
 )
 
+// String returns the lowercase label for a ScopeKind ("user", "project",
+// "local", "plugin"); unknown values render as "unknown".
 func (k ScopeKind) String() string {
 	switch k {
 	case User:
@@ -42,6 +44,13 @@ type Context struct {
 }
 
 // Harness represents one agentic-CLI tool's skill conventions.
+//
+// Harness is part of skillscope's public plugin contract. New methods
+// may be added in a minor version only when they can be safely
+// defaulted via an embedded helper type; any signature change to an
+// existing method is a major-version break. External harness
+// implementations should treat this interface as stable across the
+// 1.x line.
 type Harness interface {
 	ID() string
 	Name() string

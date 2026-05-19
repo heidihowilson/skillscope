@@ -16,6 +16,13 @@ import (
 // its cursor semantics — Navigate moves through whatever the view
 // considers "rows," and Selected returns the record that maps to the
 // current cursor position.
+//
+// View is part of skillscope's public plugin contract. New methods
+// may be added in a minor version only when they can be safely
+// defaulted via an embedded helper type; any signature change to an
+// existing method is a major-version break. External view
+// implementations should treat this interface as stable across the
+// 1.x line.
 type View interface {
 	ID() string
 	Name() string
