@@ -49,6 +49,10 @@ jobs:
             exit 1
           fi
       - name: goimports check
+        env:
+          # Newer goimports requires Go 1.25; let the install step fetch
+          # its own toolchain instead of pinning the workflow to 1.25.
+          GOTOOLCHAIN: auto
         run: |
           go install golang.org/x/tools/cmd/goimports@latest
           out=$("$(go env GOPATH)/bin/goimports" -l .)
