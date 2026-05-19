@@ -19,6 +19,9 @@ type StatusBar struct {
 	Msg           string // transient operation result
 }
 
+// Render produces the formatted status bar line: left side carries
+// active filters (harness, scope, query), right side carries the
+// "visible/total skills" counter and any transient operation message.
 func (s StatusBar) Render() string {
 	var parts []string
 
