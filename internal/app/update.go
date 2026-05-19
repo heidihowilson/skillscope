@@ -106,6 +106,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.Cursor = 0
 		return m, m.ensurePreviewRendered()
 
+	case WatchTriggerMsg:
+		// fsnotify saw a change in a scope dir — kick a rescan.
+		m.Loading = true
+		m.StatusMsg = "rescanning…"
+		return m, m.Init()
+
 	case PreviewRenderedMsg:
 		// A goroutine finished rendering markdown — store it. View() will
 		// pick it up on the next frame.

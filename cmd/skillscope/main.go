@@ -32,6 +32,7 @@ func main() {
 	var (
 		showVersion = flag.Bool("version", false, "print version and exit")
 		jsonMode    = flag.Bool("json", false, "dump skills as JSON and exit (no TUI)")
+		watchMode   = flag.Bool("watch", false, "live-refresh on filesystem changes (TUI only)")
 		demoHome    = flag.String("demo-home", "", "use this dir as the simulated home dir (for demos)")
 		demoRepo    = flag.String("demo-repo", "", "use this dir as the simulated repo root (for demos)")
 	)
@@ -80,6 +81,21 @@ func main() {
 	m.Views = app.AllViews()
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
+
+	if *watchMode {
+		events, stop, err := scan.Watch(harness.All(), ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "watch:", err)
+		} else {
+			defer func() { _ = stop() }()
+			go func() {
+				for range events {
+					p.Send(app.WatchTriggerMsg{})
+				}
+			}()
+		}
+	}
+
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
