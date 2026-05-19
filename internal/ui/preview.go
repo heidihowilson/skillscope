@@ -22,6 +22,10 @@ import (
 // MB even with worst-case content.
 const previewCacheCap = 256
 
+// minRenderWidth is the floor for the width handed to glamour. Below
+// this, wrap math collapses and the renderer produces unusable output.
+const minRenderWidth = 10
+
 // PreviewMode controls how the preview is shown.
 //
 //	PreviewOff   — no preview rendered.
@@ -206,8 +210,8 @@ func Render(rec *scan.SkillRecord, width int) []string {
 	if rec == nil {
 		return nil
 	}
-	if width < 10 {
-		width = 10
+	if width < minRenderWidth {
+		width = minRenderWidth
 	}
 	full := buildFullMarkdown(rec)
 	r, err := glamour.NewTermRenderer(

@@ -272,8 +272,8 @@ func (m *Model) renderModalPreview(sk *scan.SkillRecord, screenW, screenH int) s
 
 	// Modal dimensions: roomy enough to read but with breathing room at
 	// the edges so the underlying view shows through.
-	modalW := (screenW * 80) / 100
-	modalH := (screenH*80)/100 + 1
+	modalW := (screenW * previewModalWidthPercent) / 100
+	modalH := (screenH*previewModalHeightPercent)/100 + 1
 	if modalW < 40 {
 		modalW = screenW - 4
 	}
@@ -329,11 +329,11 @@ func (m *Model) renderModalPreview(sk *scan.SkillRecord, screenW, screenH int) s
 // preview pane on the right. Cache-only: an async render is in flight if
 // the cache is cold.
 func (m *Model) renderSidePreview(sk *scan.SkillRecord, width, height int) string {
-	mainW := (width * 60) / 100
-	prevW := width - mainW - 1
-	if prevW < 20 {
-		prevW = 20
-		mainW = width - prevW - 1
+	mainW := (width * previewSideMainPercent) / 100
+	prevW := width - mainW - previewSideGap
+	if prevW < previewMinContentWidth {
+		prevW = previewMinContentWidth
+		mainW = width - prevW - previewSideGap
 	}
 
 	mainContent := m.renderMainView(mainW, height)
