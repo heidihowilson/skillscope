@@ -162,9 +162,14 @@ func parseFrontmatter(content string) (map[string]any, string, error) {
 }
 
 // FindRepoRoot walks up from dir until it finds a .git directory.
+//
+// Uses os.Lstat and refuses symlinked .git entries — a symlinked .git would
+// silently redirect the project scope outside the actual repo. See CLAUDE.md:
+// "Never follow symlinks out of scope."
 func FindRepoRoot(dir string) string {
 	for {
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		info, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err == nil && info.Mode()&os.ModeSymlink == 0 {
 			return dir
 		}
 		parent := filepath.Dir(dir)

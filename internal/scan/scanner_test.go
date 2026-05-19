@@ -124,5 +124,37 @@ func TestFindRepoRoot(t *testing.T) {
 	}
 }
 
+// TestFindRepoRootRefusesSymlinkedGit guards the "never follow symlinks out
+// of scope" rule from CLAUDE.md: a .git that is itself a symlink must not
+// be treated as a repo root, otherwise the project scope silently redirects
+// to wherever the symlink points.
+func TestFindRepoRootRefusesSymlinkedGit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require elevated privileges on Windows")
+	}
+
+	root := t.TempDir()
+
+	// Real .git living somewhere unrelated.
+	elsewhere := filepath.Join(root, "elsewhere")
+	if err := mkdirAll(filepath.Join(elsewhere, ".git")); err != nil {
+		t.Fatal(err)
+	}
+
+	// repo/.git → elsewhere/.git (symlink).
+	repo := filepath.Join(root, "repo")
+	if err := mkdirAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, ".git"), filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := scan.FindRepoRoot(repo)
+	if got == repo {
+		t.Errorf("FindRepoRoot(%q) followed symlinked .git and returned %q; should walk past it", repo, got)
+	}
+}
+
 func mkdir(p string) error    { return os.Mkdir(p, 0o755) }
 func mkdirAll(p string) error { return os.MkdirAll(p, 0o755) }
