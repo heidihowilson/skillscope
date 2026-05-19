@@ -40,6 +40,9 @@ func TestPluginScopeDiscoversMarketplaceSkills(t *testing.T) {
 		if sk.Scope.Harness != "claude-code" || sk.Scope.Kind != harness.Plugin {
 			continue
 		}
+		if !sk.Scope.ReadOnly {
+			t.Errorf("plugin-scope skill %q has ReadOnly=false, want true (plugin scopes must never be writable)", sk.Name)
+		}
 		if _, ok := want[sk.Name]; ok {
 			want[sk.Name] = true
 		}
@@ -73,6 +76,9 @@ func TestPluginScopeDiscoversProjectInstalledSkills(t *testing.T) {
 	for _, sk := range skills {
 		if sk.Scope.Harness != "claude-code" || sk.Scope.Kind != harness.Plugin {
 			continue
+		}
+		if !sk.Scope.ReadOnly {
+			t.Errorf("plugin-scope skill %q has ReadOnly=false, want true", sk.Name)
 		}
 		if _, ok := want[sk.Name]; ok {
 			want[sk.Name] = true
