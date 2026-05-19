@@ -16,10 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-latest = linux/amd64; ubuntu-24.04-arm = linux/arm64 (free
-        # for public repos). macos-latest = darwin/arm64 (M-series);
-        # macos-13 = darwin/amd64 (last Intel runner). windows-latest =
-        # windows/amd64. Covers the full surface we cross-compile for.
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-13, windows-latest]
+        # for public repos). macos-latest = darwin/arm64 (M-series).
+        # windows-latest = windows/amd64. Covers the full set of arches we
+        # cross-compile for, minus darwin/amd64 — the macos-13 Intel runner
+        # queues unreliably (frequent multi-hour waits on the free tier),
+        # so we rely on the build-cross job for compile coverage there.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
         go: ["1.24"]
     runs-on: ${{ matrix.os }}
     steps:
