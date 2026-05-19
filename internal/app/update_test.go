@@ -540,7 +540,7 @@ func TestAllScopes_Dedup(t *testing.T) {
 	m, _ := newFullModel(t)
 	// stub harnesses return no scopes; AllScopes should be empty but not panic.
 	scopes := m.AllScopes()
-	if scopes != nil && len(scopes) != 0 {
+	if len(scopes) != 0 {
 		t.Errorf("expected no scopes from stub harnesses, got %v", scopes)
 	}
 }
