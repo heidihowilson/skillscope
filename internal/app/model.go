@@ -93,6 +93,11 @@ type PreviewRenderedMsg struct {
 	Lines []string
 }
 
+// WatchTriggerMsg signals that a filesystem watcher saw a change in one of
+// the scope dirs. Sent into the tea.Program via p.Send by the watcher
+// goroutine spun up in main when --watch is enabled.
+type WatchTriggerMsg struct{}
+
 // Model is the single source of truth for all app state.
 type Model struct {
 	// Infrastructure
