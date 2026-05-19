@@ -12,6 +12,32 @@ import (
 	"github.com/heidihowilson/skillscope/internal/ui"
 )
 
+// Preview modal layout, expressed as percent of viewport.
+const (
+	previewModalWidthPercent  = 80
+	previewModalHeightPercent = 80
+)
+
+// Side-preview layout: main pane width as percent of viewport; the
+// preview takes the remainder minus a one-column gap.
+const (
+	previewSideMainPercent = 60
+	previewSideGap         = 1
+)
+
+// previewModalChromeWidth is the border+padding overhead subtracted from
+// the modal's outer width to get the inner content width (1 border + 1
+// padding on each side = 4).
+const previewModalChromeWidth = 4
+
+// previewMinContentWidth is the floor for the preview's content width in
+// the app layout — below this, glamour output becomes unreadable.
+const previewMinContentWidth = 20
+
+// previewScrollStep is how many lines pgup/pgdn advances the preview
+// scroll offset.
+const previewScrollStep = 10
+
 // isScrollingPreview reports whether j/k should scroll the preview body
 // instead of moving the active view's cursor.
 //
@@ -34,16 +60,16 @@ func (m *Model) previewWidth() int {
 	switch m.PreviewMode {
 	case ui.PreviewModal:
 		// Floating modal: ~80% of screen, minus border + padding.
-		w := (m.Width*80)/100 - 4
-		if w < 20 {
-			w = 20
+		w := (m.Width*previewModalWidthPercent)/100 - previewModalChromeWidth
+		if w < previewMinContentWidth {
+			w = previewMinContentWidth
 		}
 		return w
 	case ui.PreviewSide:
-		mainW := (m.Width * 60) / 100
-		w := m.Width - mainW - 1
-		if w < 20 {
-			w = 20
+		mainW := (m.Width * previewSideMainPercent) / 100
+		w := m.Width - mainW - previewSideGap
+		if w < previewMinContentWidth {
+			w = previewMinContentWidth
 		}
 		return w
 	}
@@ -292,14 +318,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "pgup":
 		if m.isScrollingPreview() {
-			m.PreviewScroll -= 10
+			m.PreviewScroll -= previewScrollStep
 			return m, nil
 		}
 		return m, nil
 
 	case "pgdown", "pgdn":
 		if m.isScrollingPreview() {
-			m.PreviewScroll += 10
+			m.PreviewScroll += previewScrollStep
 			return m, nil
 		}
 		return m, nil
