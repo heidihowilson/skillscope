@@ -15,7 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # ubuntu-latest = linux/amd64; ubuntu-24.04-arm = linux/arm64 (free
+        # for public repos). macos-latest = darwin/arm64 (M-series);
+        # macos-13 = darwin/amd64 (last Intel runner). windows-latest =
+        # windows/amd64. Covers the full surface we cross-compile for.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-13, windows-latest]
         go: ["1.24"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -24,10 +28,24 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: true
+      - name: Install clipboard tools (Linux)
+        if: runner.os == 'Linux'
+        # atotto/clipboard shells out to xclip/xsel on Linux; both need an
+        # X server. Xvfb provides a headless one so the round-trip test
+        # actually exercises the integration instead of skipping.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xclip
       - name: Build
         run: go build ./...
       - name: Test
-        run: go test -race -count=1 ./...
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a go test -race -count=1 ./...
+          else
+            go test -race -count=1 ./...
+          fi
 
   lint:
     name: lint

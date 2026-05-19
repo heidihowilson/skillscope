@@ -3,7 +3,6 @@ package scan_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -25,13 +24,6 @@ func (h watchStubHarness) Scopes(_ harness.Context) []harness.Scope {
 // into a watched scope must produce at least one event on the channel
 // within a few seconds, after the 200ms debounce window.
 func TestWatchFiresOnFileChange(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		// fsnotify supports Windows, but CI runners have flaky semantics
-		// for inotify-equivalents under heavy load. Skip to keep the
-		// suite deterministic.
-		t.Skip("fsnotify event ordering is flaky on Windows runners")
-	}
-
 	dir := t.TempDir()
 	events, stop, err := scan.Watch(
 		[]harness.Harness{watchStubHarness{path: dir}},
@@ -60,10 +52,6 @@ func TestWatchFiresOnFileChange(t *testing.T) {
 // channel even if some scope paths don't exist yet (a fresh machine
 // with no ~/.claude/skills directory should still be watchable).
 func TestWatchSurvivesMissingScopeDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fsnotify event ordering is flaky on Windows runners")
-	}
-
 	tmp := t.TempDir()
 	missing := filepath.Join(tmp, "definitely-does-not-exist")
 	_, stop, err := scan.Watch(
