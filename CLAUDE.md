@@ -49,6 +49,15 @@ editing the core to "register" something, you're doing it wrong.
 - Lint job runs `gofmt -l .`, `go vet ./...`, and `staticcheck` (pinned
   to 2025.1.1). Keep `gofmt` clean — CI rejects unformatted files.
 
+## Windows / cross-platform
+
+All scope paths flow through `filepath.Join(ctx.HomeDir, …)` — `HomeDir`
+comes from `os.UserHomeDir()` which returns `%USERPROFILE%` on Windows.
+Hardcoding `/` separators or string-concatenating paths will break the
+Windows build. Cross-platform contract is locked by
+`scanner_pathsep_test.go` (every platform) and the build-tagged
+`scanner_windows_test.go` (Windows-only on CI).
+
 ## House rules
 
 - **Never follow symlinks out of scope.** `scan.walkScope` uses
