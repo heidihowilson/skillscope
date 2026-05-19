@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/heidihowilson/skillscope/internal/app"
@@ -64,9 +65,10 @@ func main() {
 	}
 
 	if *jsonMode {
-		s := scan.Scanner{Harnesses: harness.All()}
+		harnesses := harness.All()
+		s := scan.Scanner{Harnesses: harnesses}
 		skills := s.Scan(ctx)
-		if err := jsonDump(skills, os.Stdout); err != nil {
+		if err := jsonDump(skills, harnesses, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "json error:", err)
 			os.Exit(1)
 		}
@@ -84,7 +86,13 @@ func main() {
 	}
 }
 
-func jsonDump(skills []scan.SkillRecord, w *os.File) error {
+// JSONSchemaVersion is the on-wire contract version for --json output.
+// Additive changes (new optional fields) are backward-compatible and keep
+// this value. Renames or removals require a major bump (v2, v3, …).
+// See docs/schema.md for the full contract.
+const JSONSchemaVersion = "v1"
+
+func jsonDump(skills []scan.SkillRecord, harnesses []harness.Harness, w *os.File) error {
 	type record struct {
 		Name        string         `json:"name"`
 		Description string         `json:"description"`
@@ -94,7 +102,14 @@ func jsonDump(skills []scan.SkillRecord, w *os.File) error {
 		Frontmatter map[string]any `json:"frontmatter,omitempty"`
 		ParseError  string         `json:"parse_error,omitempty"`
 	}
-	var out []record
+	type envelope struct {
+		Schema      string   `json:"schema"`
+		GeneratedAt string   `json:"generated_at"`
+		Harnesses   []string `json:"harnesses"`
+		Skills      []record `json:"skills"`
+	}
+
+	recs := make([]record, 0, len(skills))
 	for _, s := range skills {
 		r := record{
 			Name:        s.Name,
@@ -107,9 +122,21 @@ func jsonDump(skills []scan.SkillRecord, w *os.File) error {
 		if s.ParseErr != nil {
 			r.ParseError = s.ParseErr.Error()
 		}
-		out = append(out, r)
+		recs = append(recs, r)
+	}
+
+	hids := make([]string, 0, len(harnesses))
+	for _, h := range harnesses {
+		hids = append(hids, h.ID())
+	}
+
+	env := envelope{
+		Schema:      JSONSchemaVersion,
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		Harnesses:   hids,
+		Skills:      recs,
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return enc.Encode(env)
 }
