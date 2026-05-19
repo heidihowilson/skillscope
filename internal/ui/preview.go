@@ -1,10 +1,14 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"sync"
 
+	"github.com/alecthomas/chroma/v2/formatters"
+	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/heidihowilson/skillscope/internal/scan"
@@ -67,15 +71,108 @@ func (p *Preview) Set(key string, lines []string) {
 	p.cache[key] = lines
 }
 
-// RawLines returns the original file content split on newlines. Cheap —
-// no parsing, no rendering. This is what the preview shows by default;
-// the glamour-rendered version is only generated when the user asks
-// for it (R) and is pre-warmed in the background.
+// RawLines returns the original file content split on newlines, with
+// chroma syntax highlighting applied: yaml lexer on the frontmatter,
+// markdown on the body. Cached per file-hash so we don't re-tokenise
+// on every keystroke.
+//
+// "Raw" here means "shown literally instead of glamour-rendered" — the
+// content structure is unchanged, only ANSI color is added.
 func RawLines(rec *scan.SkillRecord) []string {
 	if rec == nil {
 		return nil
 	}
-	return strings.Split(strings.TrimRight(rec.Raw, "\n"), "\n")
+	rawCache.mu.Lock()
+	defer rawCache.mu.Unlock()
+	key := fmt.Sprintf("%x", rec.Hash)
+	if v, ok := rawCache.items[key]; ok {
+		return v
+	}
+	content := strings.TrimRight(rec.Raw, "\n")
+	lines := strings.Split(highlightSkillSource(content), "\n")
+	if rawCache.items == nil {
+		rawCache.items = map[string][]string{}
+	}
+	rawCache.items[key] = lines
+	return lines
+}
+
+// rawCache holds chroma-highlighted output keyed by file content hash.
+// Highlighting is deterministic for a given (content, style) so we don't
+// need to invalidate on theme switch — that happens once at process start.
+var rawCache struct {
+	mu    sync.Mutex
+	items map[string][]string
+}
+
+// highlightSkillSource splits content into the YAML frontmatter (if any)
+// and the markdown body, applies the appropriate chroma lexer to each,
+// and returns the concatenated colored output.
+func highlightSkillSource(content string) string {
+	fm, body := splitFrontmatter(content)
+	var out strings.Builder
+	if fm != "" {
+		out.WriteString(highlightWith(fm, "yaml"))
+	}
+	if body != "" {
+		out.WriteString(highlightWith(body, "markdown"))
+	}
+	if out.Len() == 0 {
+		return content
+	}
+	return out.String()
+}
+
+// splitFrontmatter splits raw SKILL.md content into the leading `---`
+// fenced YAML block (including both `---` delimiter lines) and the body
+// after it. If there's no frontmatter, returns ("", content).
+func splitFrontmatter(content string) (fm, body string) {
+	const open = "---\n"
+	if !strings.HasPrefix(content, open) {
+		return "", content
+	}
+	rest := content[len(open):]
+	end := strings.Index(rest, "\n---")
+	if end == -1 {
+		return "", content
+	}
+	// fm includes both delimiter lines + trailing newline.
+	fm = open + rest[:end] + "\n---\n"
+	body = strings.TrimPrefix(rest[end+len("\n---"):], "\n")
+	return fm, body
+}
+
+// chromaStyle picks a chroma style appropriate for the terminal
+// background. Resolved once at first use.
+var chromaStyle = sync.OnceValue(func() string {
+	if lipgloss.HasDarkBackground() {
+		return "monokai"
+	}
+	return "github"
+})
+
+func highlightWith(src, lang string) string {
+	lexer := lexers.Get(lang)
+	if lexer == nil {
+		lexer = lexers.Fallback
+	}
+	style := styles.Get(chromaStyle())
+	if style == nil {
+		style = styles.Fallback
+	}
+	formatter := formatters.Get("terminal256")
+	if formatter == nil {
+		return src
+	}
+	iter, err := lexer.Tokenise(nil, src)
+	if err != nil {
+		return src
+	}
+	var buf bytes.Buffer
+	if err := formatter.Format(&buf, style, iter); err != nil {
+		return src
+	}
+	return buf.String()
 }
 
 // Render is the heavyweight glamour pass. Call from a goroutine (via
