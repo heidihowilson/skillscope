@@ -31,28 +31,43 @@ func Watch(harnesses []harness.Harness, ctx harness.Context) (<-chan struct{}, f
 	}
 
 	out := make(chan struct{}, 1)
-	go func() {
-		var timer *time.Timer
-		signal := func() {
-			select {
-			case out <- struct{}{}:
-			default: // already pending — collapse
-			}
+	// timerFired routes debounce-timer firings from the AfterFunc
+	// goroutine back into the main select. Keeping every send-to-out (and
+	// the eventual close) inside the one main goroutine eliminates the
+	// race between a still-pending timer callback and our shutdown path.
+	timerFired := make(chan struct{}, 1)
+	fire := func() {
+		select {
+		case timerFired <- struct{}{}:
+		default:
 		}
+	}
+	go func() {
+		defer close(out)
+		var timer *time.Timer
 		for {
 			select {
 			case _, ok := <-w.Events:
 				if !ok {
-					close(out)
+					if timer != nil {
+						timer.Stop()
+					}
 					return
 				}
 				if timer != nil {
 					timer.Stop()
 				}
-				timer = time.AfterFunc(200*time.Millisecond, signal)
+				timer = time.AfterFunc(200*time.Millisecond, fire)
+			case <-timerFired:
+				select {
+				case out <- struct{}{}:
+				default: // already pending — collapse
+				}
 			case _, ok := <-w.Errors:
 				if !ok {
-					close(out)
+					if timer != nil {
+						timer.Stop()
+					}
 					return
 				}
 			}
