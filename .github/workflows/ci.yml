@@ -95,6 +95,21 @@ jobs:
           version: "2025.1.1"
           install-go: false
 
+  fuzz:
+    name: fuzz (parseFrontmatter, 30s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.24"
+          cache: true
+      - name: Short fuzz run on YAML frontmatter parser
+        # Third-party SKILL.md content is untrusted; 30 s per PR is cheap
+        # insurance against yaml.v3 parser regressions. Longer runs can
+        # be scheduled nightly later.
+        run: go test -run=^$ -fuzz=FuzzParseFrontmatter -fuzztime=30s ./internal/scan/...
+
   build-cross:
     name: build (cross-compile)
     runs-on: ubuntu-latest
