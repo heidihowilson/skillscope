@@ -10,14 +10,6 @@ import (
 	"github.com/heidihowilson/skillscope/internal/harness"
 )
 
-// maxFuzzInputBytes caps the size of inputs the fuzz target will exercise.
-// The dedicated size-cap PR (#64) is the right home for runtime read limits
-// inside parseSkill itself; here we just want the fuzzer to spend its budget
-// on parser shape rather than re-discovering that 100 MB of YAML allocates a
-// lot. If/when #64 lands and enforces a real cap in parseSkill, this can
-// shrink to match.
-const maxFuzzInputBytes = 64 * 1024
-
 // fuzzWallClockBudget is the per-input wall-clock limit. yaml.v3 has no
 // built-in nesting / alias bound, so pathological inputs (e.g. billion-laughs
 // style alias expansion) could in principle spin. We assert termination
@@ -70,9 +62,10 @@ func FuzzParseFrontmatter(f *testing.F) {
 		f.Add([]byte(tc.in))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > maxFuzzInputBytes {
-			// Deferring oversize handling to the size-cap PR (#64).
-			t.Skip("input over fuzz size threshold")
+		// parseSkill rejects anything over MaxSkillBytes outright; skip
+		// here so the fuzzer doesn't waste its budget rediscovering that.
+		if len(data) > MaxSkillBytes {
+			t.Skip("input over MaxSkillBytes")
 		}
 		runParseSkill(t, data)
 	})
