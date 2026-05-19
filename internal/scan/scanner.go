@@ -105,15 +105,36 @@ func parseSkill(path string, scope harness.Scope, mtime time.Time) SkillRecord {
 
 	if fm != nil {
 		rec.Frontmatter = fm
-		if v, ok := fm["name"]; ok {
-			rec.Name, _ = v.(string)
+		// Type-asserting frontmatter values: nil means the field is absent
+		// (fall back to dirname below), but a non-nil non-string value is a
+		// real bug in the SKILL.md — surface it via ParseErr so the UI can
+		// flag the row instead of silently dropping the data.
+		if v, ok := fm["name"]; ok && v != nil {
+			s, isStr := v.(string)
+			if !isStr {
+				if rec.ParseErr == nil {
+					rec.ParseErr = fmt.Errorf("frontmatter name must be a string, got %T", v)
+				}
+			} else {
+				rec.Name = s
+			}
 		}
-		if v, ok := fm["description"]; ok {
-			rec.Description, _ = v.(string)
+		if v, ok := fm["description"]; ok && v != nil {
+			s, isStr := v.(string)
+			if !isStr {
+				if rec.ParseErr == nil {
+					rec.ParseErr = fmt.Errorf("frontmatter description must be a string, got %T", v)
+				}
+			} else {
+				rec.Description = s
+			}
 		}
 	}
 
-	// Fall back to directory name if name field missing.
+	// Fall back to directory name if the `name` field is missing or empty.
+	// An explicit-but-wrong-type `name` is handled above (ParseErr set); we
+	// still want to display *something* in that case, so dirname is a sane
+	// last resort regardless of how we got here.
 	if rec.Name == "" {
 		rec.Name = filepath.Base(filepath.Dir(path))
 	}
