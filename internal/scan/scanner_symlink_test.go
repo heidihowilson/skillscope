@@ -48,7 +48,7 @@ func TestScannerRefusesSymlinkedSkill(t *testing.T) {
 	}
 
 	s := scan.Scanner{Harnesses: []harness.Harness{stubHarness{scopeRoot: scopeRoot}}}
-	skills := s.Scan(harness.Context{})
+	skills := s.Scan(t.Context(), harness.Context{})
 
 	if len(skills) != 1 {
 		t.Fatalf("expected exactly 1 skill (real-skill), got %d: %+v", len(skills), skillNames(skills))
