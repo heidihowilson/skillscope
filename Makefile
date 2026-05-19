@@ -6,7 +6,7 @@ build:
 	go build -o bin/skillscope ./cmd/skillscope
 
 test:
-	go test ./...
+	go test -race -count=1 ./...
 
 install:
 	go install ./cmd/skillscope
