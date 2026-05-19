@@ -1,0 +1,30 @@
+skills                           │diff: alpha                                                      
+─────────────────────────────────│user · wins                     │ project · shadowed             
+ ⇄ alpha                         │────────────────────────────────┼────────────────────────────────
+   beta                          │~ description: first skill      │ ~ description: first skill     
+   delta                         │                                │   (project)                    
+   epsilon                       │  name: alpha                   │   name: alpha                  
+   gamma                         │  ---                           │   ---                          
+                                 │  alpha body line 1             │   alpha body line 1            
+                                 │~ alpha body line 2             │ ~ alpha body line 2 changed    
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
+                                 │                                                                 
