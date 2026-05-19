@@ -51,7 +51,7 @@ func TestScanResolvesWindowsHomeRelativeScopes(t *testing.T) {
 	}
 
 	s := scan.Scanner{Harnesses: harness.All()}
-	skills := s.Scan(harness.Context{HomeDir: home})
+	skills := s.Scan(t.Context(), harness.Context{HomeDir: home})
 
 	seen := map[string]bool{}
 	for _, sk := range skills {

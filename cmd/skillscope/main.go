@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -59,7 +60,7 @@ func main() {
 		cwd = *demoRepo
 	}
 
-	ctx := harness.Context{
+	hctx := harness.Context{
 		CWD:      cwd,
 		RepoRoot: repoRoot,
 		HomeDir:  home,
@@ -68,7 +69,7 @@ func main() {
 	if *jsonMode {
 		harnesses := harness.All()
 		s := scan.Scanner{Harnesses: harnesses}
-		skills := s.Scan(ctx)
+		skills := s.Scan(context.Background(), hctx)
 		if err := jsonDump(skills, harnesses, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "json error:", err)
 			os.Exit(1)
@@ -76,14 +77,14 @@ func main() {
 		return
 	}
 
-	m := app.NewModel(ctx)
+	m := app.NewModel(hctx)
 	m.Harnesses = harness.All()
 	m.Views = app.AllViews()
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 
 	if *watchMode {
-		events, stop, err := scan.Watch(harness.All(), ctx)
+		events, stop, err := scan.Watch(harness.All(), hctx)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "watch:", err)
 		} else {

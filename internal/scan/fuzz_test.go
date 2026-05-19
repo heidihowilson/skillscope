@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,7 +107,7 @@ func runParseSkill(t *testing.T, data []byte) {
 				panicked <- r
 			}
 		}()
-		rec := parseSkill(path, scope, time.Now())
+		rec := parseSkill(context.Background(), path, scope, time.Now())
 		done <- result{rec: rec}
 	}()
 
@@ -142,7 +143,7 @@ func TestParseSkill_NameWrongType(t *testing.T) {
 	if err := os.WriteFile(path, []byte("---\nname: 42\n---\nbody\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rec := parseSkill(path, harness.Scope{Path: dir}, time.Now())
+	rec := parseSkill(t.Context(), path, harness.Scope{Path: dir}, time.Now())
 	if rec.ParseErr == nil {
 		t.Fatal("expected ParseErr for non-string name, got nil")
 	}
@@ -165,7 +166,7 @@ func TestParseSkill_DescriptionWrongType(t *testing.T) {
 	if err := os.WriteFile(path, []byte("---\nname: ok\ndescription: [a, b]\n---\nbody\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rec := parseSkill(path, harness.Scope{Path: dir}, time.Now())
+	rec := parseSkill(t.Context(), path, harness.Scope{Path: dir}, time.Now())
 	if rec.ParseErr == nil {
 		t.Fatal("expected ParseErr for non-string description, got nil")
 	}
@@ -190,7 +191,7 @@ func TestParseSkill_NameNullFallsBackToDirname(t *testing.T) {
 	if err := os.WriteFile(path, []byte("---\nname: null\ndescription: ok\n---\nbody\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rec := parseSkill(path, harness.Scope{Path: dir}, time.Now())
+	rec := parseSkill(t.Context(), path, harness.Scope{Path: dir}, time.Now())
 	if rec.ParseErr != nil {
 		t.Errorf("unexpected ParseErr for null name: %v", rec.ParseErr)
 	}

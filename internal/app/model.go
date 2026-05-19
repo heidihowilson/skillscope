@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"sort"
 	"strconv"
 
@@ -138,6 +139,14 @@ type Model struct {
 	PreviewScroll   int
 	PreviewRendered bool
 	Preview         ui.Preview
+
+	// previewCancel cancels the most recent in-flight glamour render. It's
+	// set when ensurePreviewRendered dispatches a goroutine and called when
+	// the selection changes, the preview closes, or the model resizes
+	// (which would render at a stale width). Cooperative — glamour itself
+	// can't be interrupted, but the result will be dropped before it lands
+	// in the cache.
+	previewCancel context.CancelFunc
 
 	// Operation overlay
 	OpMode   OpMode
