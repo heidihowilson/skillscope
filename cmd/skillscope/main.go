@@ -5,12 +5,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/heidihowilson/skillscope/internal/app"
 	"github.com/heidihowilson/skillscope/internal/harness"
+	"github.com/heidihowilson/skillscope/internal/scaffold"
 	"github.com/heidihowilson/skillscope/internal/scan"
 
 	// Register harnesses.
@@ -29,6 +31,14 @@ import (
 var version = "dev"
 
 func main() {
+	// Subcommands route before flag parsing so they get their own FlagSet.
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "new-harness":
+			os.Exit(runNewHarness(os.Args[2:]))
+		}
+	}
+
 	var (
 		showVersion = flag.Bool("version", false, "print version and exit")
 		jsonMode    = flag.Bool("json", false, "dump skills as JSON and exit (no TUI)")
@@ -84,6 +94,71 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// runNewHarness implements the `skillscope new-harness <id>` subcommand.
+// Writes internal/harness/<pkg>/harness.go from the embedded template and
+// injects the matching blank-import line into this file (cmd/skillscope/
+// main.go). Run from the repo root.
+func runNewHarness(args []string) int {
+	fs := flag.NewFlagSet("new-harness", flag.ExitOnError)
+	name := fs.String("name", "", `display name, e.g. "My Harness"`)
+	color := fs.String("color", "#FF66CC", "brand hex color, like #10A37F")
+	dryRun := fs.Bool("dry-run", false, "print the files instead of writing them")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: skillscope new-harness <id> [--name X --color #RRGGBB] [--dry-run]")
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 {
+		fs.Usage()
+		return 2
+	}
+
+	spec := scaffold.HarnessSpec{ID: fs.Arg(0), Name: *name, Color: *color}
+	path, importLine, src, err := scaffold.NewHarness(spec)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "new-harness:", err)
+		return 1
+	}
+
+	if *dryRun {
+		fmt.Println("--- " + path)
+		fmt.Print(src)
+		fmt.Println("--- (add to cmd/skillscope/main.go)")
+		fmt.Println(importLine)
+		return 0
+	}
+
+	if _, statErr := os.Stat(path); statErr == nil {
+		fmt.Fprintln(os.Stderr, "new-harness: refuses to overwrite existing", path)
+		return 1
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "new-harness:", err)
+		return 1
+	}
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "new-harness:", err)
+		return 1
+	}
+	mainPath := filepath.Join("cmd", "skillscope", "main.go")
+	mainSrc, err := os.ReadFile(mainPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "new-harness: read main.go:", err)
+		return 1
+	}
+	updated, err := scaffold.InjectImport(string(mainSrc), importLine)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "new-harness: inject import:", err)
+		return 1
+	}
+	if err := os.WriteFile(mainPath, []byte(updated), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "new-harness: write main.go:", err)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s\nupdated %s (import inserted)\n", path, mainPath)
+	return 0
 }
 
 // JSONSchemaVersion is the on-wire contract version for --json output.

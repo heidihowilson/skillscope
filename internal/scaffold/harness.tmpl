@@ -1,0 +1,31 @@
+// Package {{.Pkg}} registers the {{.Name}} harness.
+package {{.Pkg}}
+
+import (
+	"path/filepath"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/heidihowilson/skillscope/internal/harness"
+)
+
+type h struct{}
+
+func (h) ID() string            { return "{{.ID}}" }
+func (h) Name() string          { return "{{.Name}}" }
+func (h) Color() lipgloss.Color { return lipgloss.Color("{{.Color}}") }
+
+func (h) Scopes(ctx harness.Context) []harness.Scope {
+	scopes := []harness.Scope{ {{"{"}}
+		Harness: "{{.ID}}", Kind: harness.User,
+		Path: filepath.Join(ctx.HomeDir, ".{{.ID}}", "skills"),
+	{{"}"}} }
+	if ctx.RepoRoot != "" {
+		scopes = append(scopes, harness.Scope{
+			Harness: "{{.ID}}", Kind: harness.Project,
+			Path: filepath.Join(ctx.RepoRoot, ".{{.ID}}", "skills"),
+		})
+	}
+	return scopes
+}
+
+func init() { harness.Register(h{}) }
