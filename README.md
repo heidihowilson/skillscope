@@ -33,6 +33,8 @@ local-skill        ·                          ·                          ●
 [/] search  [f] filter  [p] preview  [c] copy  [m] move  [d] delete  [?] help
 ```
 
+▶ **Live demo:** [`docs/assets/demo.cast`](docs/assets/demo.cast) — play locally with `asciinema play docs/assets/demo.cast`, or upload to asciinema.org and drop the embed link here. Regenerate the cast any time with `make demo-cast` (needs `tmux` + a built binary).
+
 ## Install
 
 **Recommended — curl-pipe installer** (Linux + macOS, no Go required):
