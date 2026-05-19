@@ -1,11 +1,14 @@
 package scan_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/heidihowilson/skillscope/internal/harness"
 	"github.com/heidihowilson/skillscope/internal/scan"
 
@@ -15,6 +18,17 @@ import (
 	_ "github.com/heidihowilson/skillscope/internal/harness/cursor"
 	_ "github.com/heidihowilson/skillscope/internal/harness/opencode"
 )
+
+// fixedHarness is a test-only harness that exposes a single scope at a
+// known path so we can drive the scanner without touching real testdata.
+type fixedHarness struct {
+	scope harness.Scope
+}
+
+func (f fixedHarness) ID() string                               { return "fixed" }
+func (f fixedHarness) Name() string                             { return "fixed" }
+func (f fixedHarness) Color() lipgloss.Color                    { return lipgloss.Color("#fff") }
+func (f fixedHarness) Scopes(_ harness.Context) []harness.Scope { return []harness.Scope{f.scope} }
 
 func testdataDir(t *testing.T) string {
 	t.Helper()
@@ -158,3 +172,72 @@ func TestFindRepoRootRefusesSymlinkedGit(t *testing.T) {
 
 func mkdir(p string) error    { return os.Mkdir(p, 0o755) }
 func mkdirAll(p string) error { return os.MkdirAll(p, 0o755) }
+
+// TestParseSkill_RejectsOversize ensures a SKILL.md past MaxSkillBytes is
+// surfaced as a parse error with no raw content retained — a hostile or
+// runaway file must not be loaded into the SkillRecord.
+func TestParseSkill_RejectsOversize(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "huge")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	// 2 MiB — twice the cap.
+	payload := bytes.Repeat([]byte("a"), 2<<20)
+	if err := os.WriteFile(skillPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := fixedHarness{scope: harness.Scope{
+		Harness: "fixed",
+		Kind:    harness.User,
+		Path:    root,
+	}}
+	s := scan.Scanner{Harnesses: []harness.Harness{h}}
+
+	// Should not panic or OOM.
+	skills := s.Scan(harness.Context{})
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(skills))
+	}
+	rec := skills[0]
+	if rec.ParseErr == nil {
+		t.Fatal("expected ParseErr for oversize SKILL.md, got nil")
+	}
+	if !strings.Contains(rec.ParseErr.Error(), "exceeds") {
+		t.Errorf("ParseErr should mention size limit, got: %v", rec.ParseErr)
+	}
+	if rec.Raw != "" {
+		t.Errorf("Raw should be blanked for oversize file, got %d bytes", len(rec.Raw))
+	}
+}
+
+// TestParseSkill_AcceptsUnderCap ensures a normal-sized SKILL.md still
+// parses cleanly — the size guard only kicks in past MaxSkillBytes.
+func TestParseSkill_AcceptsUnderCap(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "small")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\nname: small\ndescription: tiny\n---\n\nhello\n"
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := fixedHarness{scope: harness.Scope{Harness: "fixed", Path: root}}
+	s := scan.Scanner{Harnesses: []harness.Harness{h}}
+	skills := s.Scan(harness.Context{})
+
+	if len(skills) != 1 {
+		t.Fatalf("expected 1 skill, got %d", len(skills))
+	}
+	if skills[0].ParseErr != nil {
+		t.Errorf("unexpected ParseErr: %v", skills[0].ParseErr)
+	}
+	if skills[0].Name != "small" {
+		t.Errorf("Name = %q, want %q", skills[0].Name, "small")
+	}
+}

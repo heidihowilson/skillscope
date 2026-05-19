@@ -14,6 +14,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MaxSkillBytes caps the size of a SKILL.md file we'll fully read into
+// memory. Real skills are a few KB at most; anything past 1 MiB is either
+// a runaway log, an accidentally-committed binary, or a hostile fixture
+// trying to OOM the scanner. We record a ParseErr instead of loading it.
+const MaxSkillBytes = 1 << 20 // 1 MiB
+
 // SkillRecord is the parsed representation of a single SKILL.md file.
 type SkillRecord struct {
 	Name        string
@@ -93,6 +99,15 @@ func parseSkill(path string, scope harness.Scope, mtime time.Time) SkillRecord {
 		return rec
 	}
 
+	// Reject oversized files before they hit the renderer / cache. We
+	// blank out Raw so a multi-GB read isn't pinned in memory by the
+	// returned record.
+	if len(data) > MaxSkillBytes {
+		rec.ParseErr = fmt.Errorf("SKILL.md exceeds %d bytes (got %d)", MaxSkillBytes, len(data))
+		rec.Raw = ""
+		return rec
+	}
+
 	// Compute content hash.
 	rec.Hash = sha256.Sum256(data)
 
@@ -105,15 +120,36 @@ func parseSkill(path string, scope harness.Scope, mtime time.Time) SkillRecord {
 
 	if fm != nil {
 		rec.Frontmatter = fm
-		if v, ok := fm["name"]; ok {
-			rec.Name, _ = v.(string)
+		// Type-asserting frontmatter values: nil means the field is absent
+		// (fall back to dirname below), but a non-nil non-string value is a
+		// real bug in the SKILL.md — surface it via ParseErr so the UI can
+		// flag the row instead of silently dropping the data.
+		if v, ok := fm["name"]; ok && v != nil {
+			s, isStr := v.(string)
+			if !isStr {
+				if rec.ParseErr == nil {
+					rec.ParseErr = fmt.Errorf("frontmatter name must be a string, got %T", v)
+				}
+			} else {
+				rec.Name = s
+			}
 		}
-		if v, ok := fm["description"]; ok {
-			rec.Description, _ = v.(string)
+		if v, ok := fm["description"]; ok && v != nil {
+			s, isStr := v.(string)
+			if !isStr {
+				if rec.ParseErr == nil {
+					rec.ParseErr = fmt.Errorf("frontmatter description must be a string, got %T", v)
+				}
+			} else {
+				rec.Description = s
+			}
 		}
 	}
 
-	// Fall back to directory name if name field missing.
+	// Fall back to directory name if the `name` field is missing or empty.
+	// An explicit-but-wrong-type `name` is handled above (ParseErr set); we
+	// still want to display *something* in that case, so dirname is a sane
+	// last resort regardless of how we got here.
 	if rec.Name == "" {
 		rec.Name = filepath.Base(filepath.Dir(path))
 	}
