@@ -218,16 +218,22 @@ func FindRepoRoot(dir string) string {
 
 // DumpJSON serialises all skills to a simple JSON format for --json mode.
 func DumpJSON(recs []SkillRecord, w io.Writer) error {
-	fmt.Fprintln(w, "[")
+	if _, err := fmt.Fprintln(w, "["); err != nil {
+		return err
+	}
 	for i, r := range recs {
 		comma := ","
 		if i == len(recs)-1 {
 			comma = ""
 		}
-		fmt.Fprintf(w, "  {\"name\":%q,\"description\":%q,\"harness\":%q,\"scope\":%q,\"path\":%q,\"parse_error\":%q}%s\n",
-			r.Name, r.Description, r.Scope.Harness, r.Scope.Kind.String(), r.Path, errStr(r.ParseErr), comma)
+		if _, err := fmt.Fprintf(w, "  {\"name\":%q,\"description\":%q,\"harness\":%q,\"scope\":%q,\"path\":%q,\"parse_error\":%q}%s\n",
+			r.Name, r.Description, r.Scope.Harness, r.Scope.Kind.String(), r.Path, errStr(r.ParseErr), comma); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintln(w, "]")
+	if _, err := fmt.Fprintln(w, "]"); err != nil {
+		return err
+	}
 	return nil
 }
 

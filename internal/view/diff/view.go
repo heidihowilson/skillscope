@@ -201,7 +201,7 @@ func renderDetail(name string, recs []scan.SkillRecord, width, height int) strin
 		sb.WriteString("  Existing copies:\n")
 		for _, r := range recs {
 			dot := lipgloss.NewStyle().Foreground(ui.HarnessColor(r.Scope.Harness)).Render("●")
-			sb.WriteString(fmt.Sprintf("    %s %s · %s\n", dot, r.Scope.Harness, r.Scope.Kind))
+			fmt.Fprintf(&sb, "    %s %s · %s\n", dot, r.Scope.Harness, r.Scope.Kind)
 		}
 		out := sb.String()
 		// Pad height.

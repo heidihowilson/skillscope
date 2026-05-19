@@ -256,7 +256,7 @@ func (vv v) Render(m *app.Model, width, height int) string {
 		}
 
 		var row strings.Builder
-		row.WriteString(fmt.Sprintf("%-*s", nameW, nameLabel))
+		fmt.Fprintf(&row, "%-*s", nameW, nameLabel)
 
 		for _, k := range visibleKinds {
 			row.WriteString(renderCell(table[name][k], cellW))

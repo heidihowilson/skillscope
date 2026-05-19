@@ -1,0 +1,49 @@
+version: "2"
+
+# Single source of truth for linting. CI runs `golangci-lint run` against
+# this config; contributors can run the same locally. The linter set is
+# intentionally conservative — we enable what the codebase already passes
+# cleanly. Add more later if it pays for itself.
+
+run:
+  # Match the Go version pinned in go.mod / CI.
+  go: "1.24"
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    # The "standard" defaults (govet / ineffassign / staticcheck / unused /
+    # errcheck). gosimple was folded into staticcheck in v2.
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    # Extras explicitly requested for this repo.
+    - misspell
+    - unconvert
+    - unparam
+
+  exclusions:
+    # Don't reach beyond the things we actually ship.
+    paths:
+      - testdata
+      - bin
+    rules:
+      # Test helpers leave plenty of intentionally unchecked errors
+      # (t.Cleanup callbacks, os.Setenv in tests, etc.). errcheck noise
+      # in tests isn't worth the churn.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - unparam
+
+formatters:
+  # gofmt + goimports run as auto-formatters in v2 (separate from linters).
+  # We deliberately don't set goimports `local-prefixes` — the existing tree
+  # uses a single import group and we're not reshuffling every import in this
+  # PR. Revisit later if the project decides to split local imports.
+  enable:
+    - gofmt
+    - goimports
