@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/heidihowilson/skillscope/internal/harness"
@@ -114,6 +115,73 @@ func TestCopyRefusesSymlinkedSource(t *testing.T) {
 
 	if err := ops.Copy(rec, dest); err == nil {
 		t.Error("expected error copying symlinked source, got nil")
+	}
+}
+
+// TestDeleteRefusesReadOnlySource guards the invariant documented in
+// CLAUDE.md: "Ops respect Scope.ReadOnly." A skill loaded from a read-only
+// (e.g. plugin) scope must not be removable through ops.Delete, and the
+// file on disk must remain untouched.
+func TestDeleteRefusesReadOnlySource(t *testing.T) {
+	srcDir := t.TempDir()
+	skillDir := filepath.Join(srcDir, "ro-skill")
+	if err := os.Mkdir(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcPath := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(srcPath, []byte("---\nname: ro-skill\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := scan.SkillRecord{
+		Name:  "ro-skill",
+		Path:  srcPath,
+		Scope: harness.Scope{Path: srcDir, ReadOnly: true},
+	}
+
+	err := ops.Delete(rec)
+	if err == nil {
+		t.Fatal("expected error deleting from read-only scope, got nil")
+	}
+	if !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("error %q does not mention \"read-only\"", err.Error())
+	}
+	if _, statErr := os.Stat(srcPath); statErr != nil {
+		t.Errorf("delete removed source file despite read-only scope: %v", statErr)
+	}
+}
+
+// TestMoveRefusesReadOnlySource asserts the source-scope guard: moving a
+// skill out of a read-only scope mutates that scope, which the ops package
+// is supposed to forbid. The source file must stay put.
+func TestMoveRefusesReadOnlySource(t *testing.T) {
+	srcDir := t.TempDir()
+	skillDir := filepath.Join(srcDir, "ro-src")
+	if err := os.Mkdir(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcPath := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(srcPath, []byte("---\nname: ro-src\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	destDir := t.TempDir()
+	dest := harness.Scope{Path: destDir, ReadOnly: false}
+	rec := scan.SkillRecord{
+		Name:  "ro-src",
+		Path:  srcPath,
+		Scope: harness.Scope{Path: srcDir, ReadOnly: true},
+	}
+
+	err := ops.Move(rec, dest)
+	if err == nil {
+		t.Fatal("expected error moving from read-only scope, got nil")
+	}
+	if !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("error %q does not mention \"read-only\"", err.Error())
+	}
+	if _, statErr := os.Stat(srcPath); statErr != nil {
+		t.Errorf("move removed source file despite read-only source scope: %v", statErr)
 	}
 }
 

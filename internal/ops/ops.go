@@ -26,6 +26,9 @@ func Copy(rec scan.SkillRecord, destScope harness.Scope) error {
 // Move moves a skill to destScope. Uses os.Rename on same filesystem,
 // falls back to copy+delete across filesystems.
 func Move(rec scan.SkillRecord, destScope harness.Scope) error {
+	if rec.Scope.ReadOnly {
+		return fmt.Errorf("scope %q is read-only", rec.Scope.Path)
+	}
 	if destScope.ReadOnly {
 		return fmt.Errorf("scope %q is read-only", destScope.Path)
 	}
@@ -52,6 +55,9 @@ func Move(rec scan.SkillRecord, destScope harness.Scope) error {
 
 // Delete removes a skill file. Does not touch sibling files.
 func Delete(rec scan.SkillRecord) error {
+	if rec.Scope.ReadOnly {
+		return fmt.Errorf("scope %q is read-only", rec.Scope.Path)
+	}
 	if err := os.Remove(rec.Path); err != nil {
 		return fmt.Errorf("delete: %w", err)
 	}
