@@ -14,6 +14,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MaxSkillBytes caps the size of a SKILL.md file we'll fully read into
+// memory. Real skills are a few KB at most; anything past 1 MiB is either
+// a runaway log, an accidentally-committed binary, or a hostile fixture
+// trying to OOM the scanner. We record a ParseErr instead of loading it.
+const MaxSkillBytes = 1 << 20 // 1 MiB
+
 // SkillRecord is the parsed representation of a single SKILL.md file.
 type SkillRecord struct {
 	Name        string
@@ -90,6 +96,15 @@ func parseSkill(path string, scope harness.Scope, mtime time.Time) SkillRecord {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		rec.ParseErr = fmt.Errorf("read: %w", err)
+		return rec
+	}
+
+	// Reject oversized files before they hit the renderer / cache. We
+	// blank out Raw so a multi-GB read isn't pinned in memory by the
+	// returned record.
+	if len(data) > MaxSkillBytes {
+		rec.ParseErr = fmt.Errorf("SKILL.md exceeds %d bytes (got %d)", MaxSkillBytes, len(data))
+		rec.Raw = ""
 		return rec
 	}
 

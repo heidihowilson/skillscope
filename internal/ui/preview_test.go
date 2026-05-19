@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -58,6 +59,68 @@ func TestRawLines_NoFrontmatter(t *testing.T) {
 	plain := stripANSI(strings.Join(lines, "\n"))
 	if !strings.Contains(plain, "just a body") {
 		t.Errorf("body lost: %q", plain)
+	}
+}
+
+// TestPreview_EvictsOldestPastCap inserts more than previewCacheCap
+// entries and verifies the oldest one is gone while the newest survives.
+// Guards against an accidental revert to the unbounded map.
+func TestPreview_EvictsOldestPastCap(t *testing.T) {
+	var p Preview
+	// Pre-populate with previewCacheCap+50 distinct records.
+	total := previewCacheCap + 50
+	recs := make([]*scan.SkillRecord, total)
+	for i := 0; i < total; i++ {
+		r := &scan.SkillRecord{}
+		// Make hash unique per i so Key() differs.
+		r.Hash[0] = byte(i)
+		r.Hash[1] = byte(i >> 8)
+		recs[i] = r
+		p.Set(Key(r, 80), []string{fmt.Sprintf("line-%d", i)})
+	}
+
+	// The very first insert should have been evicted.
+	if _, ok := p.Get(recs[0], 80); ok {
+		t.Errorf("expected oldest entry to be evicted, still present")
+	}
+	// The most recent insert should still be there.
+	if _, ok := p.Get(recs[total-1], 80); !ok {
+		t.Errorf("expected newest entry to be present, got miss")
+	}
+}
+
+// TestRawCache_EvictsOldestPastCap is the package-level mirror of the
+// Preview eviction test for the raw-highlight cache.
+func TestRawCache_EvictsOldestPastCap(t *testing.T) {
+	total := previewCacheCap + 50
+	recs := make([]*scan.SkillRecord, total)
+	for i := 0; i < total; i++ {
+		r := &scan.SkillRecord{Raw: fmt.Sprintf("body %d\n", i)}
+		// Unique hash per i; avoid colliding with other tests by
+		// pushing into the high bytes.
+		r.Hash[10] = byte(i)
+		r.Hash[11] = byte(i >> 8)
+		r.Hash[12] = 0x42
+		recs[i] = r
+		_ = RawLines(r)
+	}
+
+	rawCache.mu.Lock()
+	defer rawCache.mu.Unlock()
+	if rawCache.items == nil {
+		t.Fatal("rawCache.items nil after inserts")
+	}
+	if rawCache.items.Len() > previewCacheCap {
+		t.Errorf("rawCache size %d > cap %d", rawCache.items.Len(), previewCacheCap)
+	}
+	// Oldest gone, newest present.
+	oldestKey := fmt.Sprintf("%x", recs[0].Hash)
+	if _, ok := rawCache.items.Peek(oldestKey); ok {
+		t.Error("expected oldest raw-cache entry evicted")
+	}
+	newestKey := fmt.Sprintf("%x", recs[total-1].Hash)
+	if _, ok := rawCache.items.Peek(newestKey); !ok {
+		t.Error("expected newest raw-cache entry present")
 	}
 }
 

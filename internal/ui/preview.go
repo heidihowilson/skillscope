@@ -11,9 +11,16 @@ import (
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/heidihowilson/skillscope/internal/scan"
 	"gopkg.in/yaml.v3"
 )
+
+// previewCacheCap bounds both the per-Preview rendered cache and the
+// package-level raw-highlight cache. ~256 distinct (skill, width) pairs
+// covers any realistic working set while bounding heap growth to a few
+// MB even with worst-case content.
+const previewCacheCap = 256
 
 // PreviewMode controls how the preview is shown.
 //
@@ -30,14 +37,17 @@ const (
 	PreviewModal
 )
 
-// Preview is a thread-safe, key-indexed cache of pre-rendered skill body
-// lines. Rendering is expensive (glamour parses markdown synchronously);
-// the caller does the render in a goroutine via `Render` and stores the
-// result with `Set`. View() should only ever call `Get` — never block on
-// `Render`.
+// Preview is a thread-safe, bounded cache of pre-rendered skill body
+// lines keyed by (skill hash, width). Rendering is expensive (glamour
+// parses markdown synchronously); the caller does the render in a
+// goroutine via `Render` and stores the result with `Set`. View()
+// should only ever call `Get` — never block on `Render`.
+//
+// Backed by an LRU of `previewCacheCap` entries — unbounded growth
+// would otherwise leak across many skills × resize events.
 type Preview struct {
 	mu    sync.Mutex
-	cache map[string][]string
+	cache *lru.Cache[string, []string]
 }
 
 // Key returns the cache key for (rec, width). Empty when rec is nil.
@@ -57,8 +67,10 @@ func (p *Preview) Get(rec *scan.SkillRecord, width int) (lines []string, ok bool
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	lines, ok = p.cache[Key(rec, width)]
-	return
+	if p.cache == nil {
+		return nil, false
+	}
+	return p.cache.Get(Key(rec, width))
 }
 
 // Set stores rendered lines under `key`.
@@ -66,9 +78,15 @@ func (p *Preview) Set(key string, lines []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.cache == nil {
-		p.cache = map[string][]string{}
+		c, err := lru.New[string, []string](previewCacheCap)
+		if err != nil {
+			// lru.New only errors on non-positive size; previewCacheCap
+			// is a positive const so this branch is unreachable.
+			return
+		}
+		p.cache = c
 	}
-	p.cache[key] = lines
+	p.cache.Add(key, lines)
 }
 
 // RawLines returns the original file content split on newlines, with
@@ -84,25 +102,32 @@ func RawLines(rec *scan.SkillRecord) []string {
 	}
 	rawCache.mu.Lock()
 	defer rawCache.mu.Unlock()
+	if rawCache.items == nil {
+		c, err := lru.New[string, []string](previewCacheCap)
+		if err != nil {
+			// Unreachable: previewCacheCap is a positive const.
+			return strings.Split(highlightSkillSource(strings.TrimRight(rec.Raw, "\n")), "\n")
+		}
+		rawCache.items = c
+	}
 	key := fmt.Sprintf("%x", rec.Hash)
-	if v, ok := rawCache.items[key]; ok {
+	if v, ok := rawCache.items.Get(key); ok {
 		return v
 	}
 	content := strings.TrimRight(rec.Raw, "\n")
 	lines := strings.Split(highlightSkillSource(content), "\n")
-	if rawCache.items == nil {
-		rawCache.items = map[string][]string{}
-	}
-	rawCache.items[key] = lines
+	rawCache.items.Add(key, lines)
 	return lines
 }
 
 // rawCache holds chroma-highlighted output keyed by file content hash.
 // Highlighting is deterministic for a given (content, style) so we don't
 // need to invalidate on theme switch — that happens once at process start.
+// Bounded LRU so a long session over a huge skill set can't grow without
+// limit.
 var rawCache struct {
 	mu    sync.Mutex
-	items map[string][]string
+	items *lru.Cache[string, []string]
 }
 
 // highlightSkillSource splits content into the YAML frontmatter (if any)
