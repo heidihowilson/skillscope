@@ -27,6 +27,26 @@ func TestMoveRefusesReadOnly(t *testing.T) {
 	}
 }
 
+// TestPluginScopeRefusesCopyAndMove guards the specific case the issue calls
+// out: a destination Scope with Kind=Plugin (always ReadOnly) must reject
+// both Copy and Move. Plugin scopes are managed by the harness's own
+// install/uninstall flow — skillscope must never write into them.
+func TestPluginScopeRefusesCopyAndMove(t *testing.T) {
+	rec := scan.SkillRecord{Name: "test", Path: "/tmp/test/SKILL.md"}
+	plugin := harness.Scope{
+		Harness:  "claude-code",
+		Kind:     harness.Plugin,
+		Path:     "/tmp/plugin-scope",
+		ReadOnly: true,
+	}
+	if err := ops.Copy(rec, plugin); err == nil {
+		t.Error("expected error copying into plugin scope, got nil")
+	}
+	if err := ops.Move(rec, plugin); err == nil {
+		t.Error("expected error moving into plugin scope, got nil")
+	}
+}
+
 func TestCopyAndDelete(t *testing.T) {
 	// Set up source.
 	srcDir := t.TempDir()
