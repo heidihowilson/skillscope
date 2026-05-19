@@ -1,6 +1,6 @@
 module github.com/heidihowilson/skillscope
 
-go 1.24.2
+go 1.24.5
 
 require (
 	github.com/atotto/clipboard v0.1.4
@@ -10,6 +10,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/muesli/reflow v0.3.0
+	github.com/sahilm/fuzzy v0.1.2
 	gopkg.in/yaml.v3 v3.0.1
 )
 

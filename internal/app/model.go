@@ -9,6 +9,7 @@ import (
 	"github.com/heidihowilson/skillscope/internal/harness"
 	"github.com/heidihowilson/skillscope/internal/scan"
 	"github.com/heidihowilson/skillscope/internal/ui"
+	"github.com/sahilm/fuzzy"
 )
 
 // View is the plugin interface for a visualization mode. Each view owns
@@ -163,9 +164,11 @@ func NewModel(ctx harness.Context) *Model {
 	}
 }
 
-// FilteredSkills returns skills after applying all active filters.
+// FilteredSkills returns skills after applying all active filters. When a
+// search query is set, results are reordered by fuzzy-match score (best
+// first) — equal-score ties keep the scanner's original order.
 func (m *Model) FilteredSkills() []scan.SkillRecord {
-	var out []scan.SkillRecord
+	var pre []scan.SkillRecord
 	for _, s := range m.Skills {
 		if len(m.HarnessFilter) > 0 && !m.HarnessFilter[s.Scope.Harness] {
 			continue
@@ -173,13 +176,24 @@ func (m *Model) FilteredSkills() []scan.SkillRecord {
 		if m.ScopeFilterOn && s.Scope.Kind != m.ScopeFilter {
 			continue
 		}
-		if m.SearchQuery != "" && !fuzzyMatch(m.SearchQuery, s.Name+" "+s.Description) {
-			continue
-		}
 		if m.ShadowedOnly && !m.IsShadowed(s) {
 			continue
 		}
-		out = append(out, s)
+		pre = append(pre, s)
+	}
+	if m.SearchQuery == "" {
+		return pre
+	}
+
+	// fuzzy.Find takes []string + query and returns Matches sorted by score.
+	targets := make([]string, len(pre))
+	for i, s := range pre {
+		targets[i] = s.Name + " " + s.Description
+	}
+	matches := fuzzy.Find(m.SearchQuery, targets)
+	out := make([]scan.SkillRecord, 0, len(matches))
+	for _, mt := range matches {
+		out = append(out, pre[mt.Index])
 	}
 	return out
 }
@@ -243,19 +257,4 @@ func (m *Model) ClampCursor() {
 		return
 	}
 	m.Views[m.ActiveView].Navigate(m, 0)
-}
-
-// fuzzyMatch is a simple substring / character-sequence matcher.
-func fuzzyMatch(query, text string) bool {
-	if query == "" {
-		return true
-	}
-	// Case-insensitive sequential character match.
-	qi := 0
-	for _, c := range text {
-		if qi < len(query) && (c == rune(query[qi]) || c == rune(query[qi]-32) || c == rune(query[qi]+32)) {
-			qi++
-		}
-	}
-	return qi == len(query)
 }
