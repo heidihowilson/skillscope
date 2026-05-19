@@ -41,14 +41,14 @@ func testdataDir(t *testing.T) string {
 
 func TestScanFixtures(t *testing.T) {
 	td := testdataDir(t)
-	ctx := harness.Context{
+	hctx := harness.Context{
 		CWD:      filepath.Join(td, "project"),
 		RepoRoot: filepath.Join(td, "project"),
 		HomeDir:  filepath.Join(td, "home"),
 	}
 
 	s := scan.Scanner{Harnesses: harness.All()}
-	skills := s.Scan(ctx)
+	skills := s.Scan(t.Context(), hctx)
 
 	if len(skills) == 0 {
 		t.Fatal("expected skills, got none")
@@ -68,11 +68,11 @@ func TestScanFixtures(t *testing.T) {
 
 func TestParseFrontmatter(t *testing.T) {
 	td := testdataDir(t)
-	ctx := harness.Context{
+	hctx := harness.Context{
 		HomeDir: filepath.Join(td, "home"),
 	}
 	s := scan.Scanner{Harnesses: harness.All()}
-	skills := s.Scan(ctx)
+	skills := s.Scan(t.Context(), hctx)
 
 	found := map[string]*scan.SkillRecord{}
 	for i := range skills {
@@ -103,13 +103,13 @@ func TestParseFrontmatter(t *testing.T) {
 
 func TestScanUserAndProjectScopes(t *testing.T) {
 	td := testdataDir(t)
-	ctx := harness.Context{
+	hctx := harness.Context{
 		CWD:      filepath.Join(td, "project"),
 		RepoRoot: filepath.Join(td, "project"),
 		HomeDir:  filepath.Join(td, "home"),
 	}
 	s := scan.Scanner{Harnesses: harness.All()}
-	skills := s.Scan(ctx)
+	skills := s.Scan(t.Context(), hctx)
 
 	scopesSeen := map[string]bool{}
 	for _, sk := range skills {
@@ -197,7 +197,7 @@ func TestParseSkill_RejectsOversize(t *testing.T) {
 	s := scan.Scanner{Harnesses: []harness.Harness{h}}
 
 	// Should not panic or OOM.
-	skills := s.Scan(harness.Context{})
+	skills := s.Scan(t.Context(), harness.Context{})
 
 	if len(skills) != 1 {
 		t.Fatalf("expected 1 skill, got %d", len(skills))
@@ -229,7 +229,7 @@ func TestParseSkill_AcceptsUnderCap(t *testing.T) {
 
 	h := fixedHarness{scope: harness.Scope{Harness: "fixed", Path: root}}
 	s := scan.Scanner{Harnesses: []harness.Harness{h}}
-	skills := s.Scan(harness.Context{})
+	skills := s.Scan(t.Context(), harness.Context{})
 
 	if len(skills) != 1 {
 		t.Fatalf("expected 1 skill, got %d", len(skills))

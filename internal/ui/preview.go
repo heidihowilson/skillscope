@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -202,8 +203,17 @@ func highlightWith(src, lang string) string {
 
 // Render is the heavyweight glamour pass. Call from a goroutine (via
 // tea.Cmd) — never inline from Update or View.
-func Render(rec *scan.SkillRecord, width int) []string {
+//
+// ctx is checked before the glamour pass and again before returning the
+// result. Returns nil when cancelled — callers should treat nil as
+// "discard, don't cache." Glamour itself can't be interrupted, so the
+// cancellation is cooperative: a cancelled render still finishes the
+// glamour call but its result is dropped before being returned.
+func Render(ctx context.Context, rec *scan.SkillRecord, width int) []string {
 	if rec == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
 		return nil
 	}
 	if width < 10 {
@@ -215,9 +225,15 @@ func Render(rec *scan.SkillRecord, width int) []string {
 		glamour.WithWordWrap(width),
 	)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return strings.Split(strings.TrimRight(full, "\n"), "\n")
 	}
 	out, err := r.Render(full)
+	if ctx.Err() != nil {
+		return nil
+	}
 	if err != nil {
 		return strings.Split(strings.TrimRight(full, "\n"), "\n")
 	}

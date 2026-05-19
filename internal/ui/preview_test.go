@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -121,6 +122,36 @@ func TestRawCache_EvictsOldestPastCap(t *testing.T) {
 	newestKey := fmt.Sprintf("%x", recs[total-1].Hash)
 	if _, ok := rawCache.items.Peek(newestKey); !ok {
 		t.Error("expected newest raw-cache entry present")
+	}
+}
+
+// TestRender_ReturnsNilOnCancelledContext locks down the cooperative
+// cancellation contract: when the context is already cancelled at call
+// time Render returns nil so the caller can drop the result instead of
+// caching stale work.
+func TestRender_ReturnsNilOnCancelledContext(t *testing.T) {
+	rec := &scan.SkillRecord{
+		Body:        "# Heading\n\nSome body content here.\n",
+		Frontmatter: map[string]any{"name": "x", "description": "y"},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := Render(ctx, rec, 80); got != nil {
+		t.Errorf("Render with cancelled ctx returned %d lines, want nil", len(got))
+	}
+}
+
+// TestRender_ReturnsLinesOnLiveContext is the positive control — without
+// cancellation Render must still produce its rendered lines so the cache
+// has something to store.
+func TestRender_ReturnsLinesOnLiveContext(t *testing.T) {
+	rec := &scan.SkillRecord{
+		Body:        "# Heading\n\nbody\n",
+		Frontmatter: map[string]any{"name": "x"},
+	}
+	lines := Render(context.Background(), rec, 80)
+	if len(lines) == 0 {
+		t.Fatal("Render with live ctx returned no lines")
 	}
 }
 

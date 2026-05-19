@@ -26,10 +26,10 @@ func testdataDir(t *testing.T) string {
 // installs land under marketplaces/<mkt>/{plugins,external_plugins}/<plugin>/skills.
 func TestPluginScopeDiscoversMarketplaceSkills(t *testing.T) {
 	td := testdataDir(t)
-	ctx := harness.Context{HomeDir: filepath.Join(td, "home")}
+	hctx := harness.Context{HomeDir: filepath.Join(td, "home")}
 
 	s := scan.Scanner{Harnesses: harness.All()}
-	skills := s.Scan(ctx)
+	skills := s.Scan(t.Context(), hctx)
 
 	want := map[string]bool{
 		"marketplace-skill":   false, // user-scope marketplace plugin
@@ -61,13 +61,13 @@ func TestPluginScopeDiscoversMarketplaceSkills(t *testing.T) {
 // fix only updated the user-scope path; project scope was a separate bug.
 func TestPluginScopeDiscoversProjectInstalledSkills(t *testing.T) {
 	td := testdataDir(t)
-	ctx := harness.Context{
+	hctx := harness.Context{
 		HomeDir:  filepath.Join(td, "home"),
 		RepoRoot: filepath.Join(td, "project"),
 	}
 
 	s := scan.Scanner{Harnesses: harness.All()}
-	skills := s.Scan(ctx)
+	skills := s.Scan(t.Context(), hctx)
 
 	want := map[string]bool{
 		"project-plugin-skill":   false,

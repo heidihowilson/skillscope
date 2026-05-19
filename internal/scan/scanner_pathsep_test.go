@@ -29,7 +29,7 @@ func TestScanUsesPlatformPathSep(t *testing.T) {
 	}
 
 	s := scan.Scanner{Harnesses: []harness.Harness{stubHarness{scopeRoot: scopePath}}}
-	skills := s.Scan(harness.Context{})
+	skills := s.Scan(t.Context(), harness.Context{})
 
 	found := false
 	for _, sk := range skills {

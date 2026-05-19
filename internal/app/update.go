@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/atotto/clipboard"
@@ -50,6 +51,15 @@ func (m *Model) previewWidth() int {
 	return m.Width
 }
 
+// cancelPreviewRender cancels any in-flight render and clears the stored
+// cancel func. Safe to call when there's no render in flight.
+func (m *Model) cancelPreviewRender() {
+	if m.previewCancel != nil {
+		m.previewCancel()
+		m.previewCancel = nil
+	}
+}
+
 // ensurePreviewRendered returns a tea.Cmd to render the current preview
 // in a goroutine when (and only when) it's open and the cache doesn't
 // already have the result. Returns nil if no work is needed.
@@ -57,23 +67,37 @@ func (m *Model) previewWidth() int {
 // The glamour pass is too slow to do inline — calling it from Update or
 // View blocks the input loop and produces visible lag on every keystroke.
 // Bubble Tea's pattern: dispatch a Cmd, get a Msg back, store the result.
+//
+// Any previously-dispatched render is cancelled before a new one starts.
+// Glamour itself doesn't honor context, so cancellation only prevents the
+// stale result from being stored — the goroutine still runs to completion.
+// That's acceptable: it bounds wasted work to one orphan goroutine per
+// selection change.
 func (m *Model) ensurePreviewRendered() tea.Cmd {
 	if m.PreviewMode == ui.PreviewOff {
+		m.cancelPreviewRender()
 		return nil
 	}
 	sk := m.SelectedSkill()
 	if sk == nil {
+		m.cancelPreviewRender()
 		return nil
 	}
 	width := m.previewWidth()
 	if _, ok := m.Preview.Get(sk, width); ok {
 		return nil
 	}
+	// Cancel any prior in-flight render — its result would be at a stale
+	// (skill, width) and we don't want it landing in the cache after the
+	// fresh one.
+	m.cancelPreviewRender()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.previewCancel = cancel
 	skCopy := *sk
 	return func() tea.Msg {
 		return PreviewRenderedMsg{
 			Key:   ui.Key(&skCopy, width),
-			Lines: ui.Render(&skCopy, width),
+			Lines: ui.Render(ctx, &skCopy, width),
 		}
 	}
 }
@@ -82,10 +106,11 @@ func (m *Model) ensurePreviewRendered() tea.Cmd {
 func (m *Model) Init() tea.Cmd {
 	m.Loading = true
 	harnesses := m.Harnesses
-	ctx := m.HCtx
+	hctx := m.HCtx
 	return func() tea.Msg {
+		// TODO: thread program-lifetime context once tea.Program exposes one.
 		s := scan.Scanner{Harnesses: harnesses}
-		skills := s.Scan(ctx)
+		skills := s.Scan(context.Background(), hctx)
 		return ScanDoneMsg{Skills: skills}
 	}
 }
@@ -114,8 +139,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case PreviewRenderedMsg:
 		// A goroutine finished rendering markdown — store it. View() will
-		// pick it up on the next frame.
-		m.Preview.Set(msg.Key, msg.Lines)
+		// pick it up on the next frame. Nil Lines means the render was
+		// cancelled mid-flight (selection changed, preview closed, etc.);
+		// drop the result so we don't pollute the cache with stale work.
+		if msg.Lines != nil {
+			m.Preview.Set(msg.Key, msg.Lines)
+		}
 		return m, nil
 
 	case tea.KeyMsg:
@@ -170,6 +199,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.PreviewMode = ui.PreviewOff
 			m.PreviewScroll = 0
 			m.Focus = FocusMain
+			m.cancelPreviewRender()
 			return m, nil
 		}
 		m.SearchQuery = ""
@@ -219,6 +249,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.PreviewMode == ui.PreviewModal {
 			m.PreviewMode = ui.PreviewOff
 			m.PreviewScroll = 0
+			m.cancelPreviewRender()
 			return m, nil
 		}
 		m.PreviewMode = ui.PreviewModal
@@ -232,6 +263,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.PreviewMode = ui.PreviewOff
 			m.PreviewScroll = 0
 			m.Focus = FocusMain
+			m.cancelPreviewRender()
 			return m, nil
 		}
 		m.PreviewMode = ui.PreviewSide
@@ -453,7 +485,7 @@ func (m *Model) openEditor() (tea.Model, tea.Cmd) {
 		}
 		// Re-scan after editing.
 		s := scan.Scanner{Harnesses: m.Harnesses}
-		return ScanDoneMsg{Skills: s.Scan(m.HCtx)}
+		return ScanDoneMsg{Skills: s.Scan(context.Background(), m.HCtx)}
 	})
 }
 
@@ -571,7 +603,7 @@ func (m *Model) cycleScopeFilter() (tea.Model, tea.Cmd) {
 
 func (m *Model) rescan() {
 	s := scan.Scanner{Harnesses: m.Harnesses}
-	m.Skills = s.Scan(m.HCtx)
+	m.Skills = s.Scan(context.Background(), m.HCtx)
 	m.ClampCursor()
 }
 

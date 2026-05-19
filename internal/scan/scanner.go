@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -40,7 +41,16 @@ type Scanner struct {
 }
 
 // Scan resolves scopes for all harnesses and walks each one concurrently.
-func (s *Scanner) Scan(ctx harness.Context) []SkillRecord {
+//
+// `ctx` is the cancellation context — callers (notably the watch-driven
+// rescan loop) cancel it to abandon a stale scan. `hctx` is the config bag
+// (HomeDir, RepoRoot, CWD) that harnesses use to resolve their scopes; the
+// two are deliberately separate concerns.
+//
+// Each per-scope goroutine checks `ctx.Err()` before doing work and returns
+// early on cancellation. Partial results may be returned when cancelled —
+// callers should treat the slice as best-effort in that case.
+func (s *Scanner) Scan(ctx context.Context, hctx harness.Context) []SkillRecord {
 	var (
 		mu      sync.Mutex
 		results []SkillRecord
@@ -48,12 +58,18 @@ func (s *Scanner) Scan(ctx harness.Context) []SkillRecord {
 	)
 
 	for _, h := range s.Harnesses {
-		for _, scope := range h.Scopes(ctx) {
+		for _, scope := range h.Scopes(hctx) {
 			scope := scope
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				recs := walkScope(scope)
+				if ctx.Err() != nil {
+					return
+				}
+				recs := walkScope(ctx, scope)
+				if ctx.Err() != nil {
+					return
+				}
 				mu.Lock()
 				results = append(results, recs...)
 				mu.Unlock()
@@ -65,13 +81,18 @@ func (s *Scanner) Scan(ctx harness.Context) []SkillRecord {
 }
 
 // walkScope walks one level deep under scope.Path looking for */SKILL.md.
-func walkScope(scope harness.Scope) []SkillRecord {
+// Honors ctx cancellation between entries so a watch-triggered rescan can
+// abandon an in-flight walk promptly.
+func walkScope(ctx context.Context, scope harness.Scope) []SkillRecord {
 	entries, err := os.ReadDir(scope.Path)
 	if err != nil {
 		return nil
 	}
 	var recs []SkillRecord
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return recs
+		}
 		if !e.IsDir() {
 			continue
 		}
@@ -84,14 +105,23 @@ func walkScope(scope harness.Scope) []SkillRecord {
 		if info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		recs = append(recs, parseSkill(skillPath, scope, info.ModTime()))
+		recs = append(recs, parseSkill(ctx, skillPath, scope, info.ModTime()))
 	}
 	return recs
 }
 
 // parseSkill reads and parses a single SKILL.md file.
-func parseSkill(path string, scope harness.Scope, mtime time.Time) SkillRecord {
+//
+// ctx is checked before the read so a cancelled scan won't open files
+// unnecessarily; parsing itself is fast enough that we don't bother
+// checking inside the YAML/frontmatter passes.
+func parseSkill(ctx context.Context, path string, scope harness.Scope, mtime time.Time) SkillRecord {
 	rec := SkillRecord{Path: path, Scope: scope, Mtime: mtime}
+
+	if err := ctx.Err(); err != nil {
+		rec.ParseErr = err
+		return rec
+	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
