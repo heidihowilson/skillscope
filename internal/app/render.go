@@ -35,7 +35,15 @@ func (m *Model) View() string {
 	toolbar := m.renderToolbar()
 	statusBar := m.renderStatusBar()
 
+	// Harness impact bar (viz B) is only present while a content search
+	// is active. When inactive, it contributes zero rows so the main view
+	// uses the full vertical budget.
+	impactBar := m.renderHarnessImpact()
+
 	contentH := m.Height - lipgloss.Height(tabBar) - lipgloss.Height(toolbar) - lipgloss.Height(statusBar)
+	if impactBar != "" {
+		contentH -= lipgloss.Height(impactBar)
+	}
 	if contentH < 1 {
 		contentH = 1
 	}
@@ -59,10 +67,91 @@ func (m *Model) View() string {
 
 	if m.SearchActive {
 		searchBar := m.renderSearchBar()
+		if impactBar != "" {
+			return lipgloss.JoinVertical(lipgloss.Left, tabBar, impactBar, content, toolbar, searchBar)
+		}
 		return lipgloss.JoinVertical(lipgloss.Left, tabBar, content, toolbar, searchBar)
 	}
 
+	if impactBar != "" {
+		return lipgloss.JoinVertical(lipgloss.Left, tabBar, impactBar, content, toolbar, statusBar)
+	}
 	return lipgloss.JoinVertical(lipgloss.Left, tabBar, content, toolbar, statusBar)
+}
+
+// renderHarnessImpact renders viz B — a one-line stacked bar above the
+// active view showing total matches per harness. Returns "" when no
+// search is active, which lets callers add it conditionally without
+// special-casing the join logic.
+//
+// Layout: `search: "<query>" [flags]  ─  harnessA ████ N  harnessB ██ N  …`
+// Bar widths are normalized to the leader so visual proportions read
+// correctly across all five harnesses.
+func (m *Model) renderHarnessImpact() string {
+	if !m.SearchActiveContent() {
+		return ""
+	}
+	// Warm the search index. renderHarnessImpact runs *before* the main
+	// view in the layout, so FilteredSkills' side-effect of refreshing
+	// the index hasn't happened yet on this frame. Calling it here is
+	// cheap (the index dedupes on same query+recs) and guarantees the
+	// counts we read below are current.
+	_ = m.FilteredSkills()
+	counts := m.HarnessMatchCounts()
+	total := 0
+	for _, c := range counts {
+		total += c
+	}
+
+	// Header label: query + active flags. Stable order across renders
+	// so it doesn't jitter while typing.
+	flags := m.SearchFlags.String()
+	flagsTag := ""
+	if flags != "" {
+		flagsTag = " " + ui.DimStyle.Render("["+flags+"]")
+	}
+	label := ui.BoldStyle.Render(fmt.Sprintf(`search: %q`, m.SearchQuery)) + flagsTag
+
+	if total == 0 {
+		// Render an honest "no matches" indicator instead of an empty bar.
+		// Still useful: the user can see the query landed and that the
+		// problem is the term, not the renderer.
+		nomatch := ui.DimStyle.Render("  ─  no matches")
+		bar := label + nomatch
+		return ui.StatusBarStyle.Width(m.Width).Render(bar)
+	}
+
+	// Find the leader to scale bar widths against. Each harness gets
+	// proportional fill chars; the smallest non-zero count still gets
+	// at least one cell so it doesn't visually disappear.
+	maxCount := 0
+	for _, c := range counts {
+		if c > maxCount {
+			maxCount = c
+		}
+	}
+
+	// Walk harnesses in registry order — keeps the bar order stable
+	// across rescans regardless of map iteration.
+	const maxFill = 8
+	var segs []string
+	for _, h := range m.Harnesses {
+		c := counts[h.ID()]
+		var seg string
+		if c == 0 {
+			seg = ui.DimStyle.Render(fmt.Sprintf("%s · 0", h.ID()))
+		} else {
+			fill := (c * maxFill) / maxCount
+			if fill < 1 {
+				fill = 1
+			}
+			bar := lipgloss.NewStyle().Foreground(h.Color()).Render(strings.Repeat("█", fill))
+			seg = fmt.Sprintf("%s %s %d", h.ID(), bar, c)
+		}
+		segs = append(segs, seg)
+	}
+	bar := label + "  " + ui.DimStyle.Render("─") + "  " + strings.Join(segs, "   ")
+	return ui.StatusBarStyle.Width(m.Width).Render(bar)
 }
 
 // padToHeight appends blank lines to `s` until it has exactly `height`
@@ -241,15 +330,37 @@ func (m *Model) renderMainView(width, height int) string {
 // Raw mode is always ready (it's just a string split). Rendered mode is
 // ready only when the glamour goroutine has finished and stored the
 // result in m.Preview.
+//
+// When a content search is active and the preview is open, every line
+// is run through a highlight pass so the matched runs glow inside the
+// pane. The match-line index is also stashed on the model so the
+// modal n/N keys can jump between hits without re-scanning.
 func (m *Model) previewLines(sk *scan.SkillRecord) (lines []string, ready bool) {
 	if sk == nil {
 		return nil, true
 	}
 	if !m.PreviewRendered {
-		return ui.RawLines(sk), true
+		lines = ui.RawLines(sk)
+		ready = true
+	} else {
+		var ok bool
+		lines, ok = m.Preview.Get(sk, m.previewWidth())
+		ready = ok
 	}
-	lines, ok := m.Preview.Get(sk, m.previewWidth())
-	return lines, ok
+	if !ready || lines == nil {
+		return lines, ready
+	}
+	if m.SearchActiveContent() && m.SearchIndex != nil {
+		matcher := m.SearchIndex.Matcher()
+		// Recompute the match-line index every frame — cheap (just a
+		// substring scan per line) and keeps the model honest if the
+		// preview width changes (which reflows rendered output).
+		m.PreviewMatchLines = ui.MatchLines(lines, matcher)
+		lines = ui.HighlightMatches(lines, matcher)
+	} else {
+		m.PreviewMatchLines = nil
+	}
+	return lines, ready
 }
 
 // previewRenderHint is the dynamic label for the R toolbar key — it
@@ -451,7 +562,9 @@ func (m *Model) renderHelp() string {
 		"  Tab             switch panel focus",
 		"",
 		ui.BoldStyle.Render("Filters"),
-		"  /               fuzzy search",
+		"  /               full-text search across SKILL.md bodies",
+		"    in /:  Alt-c case  Alt-w whole-word  Alt-r regex",
+		"    after: n/N next/prev hit  Ctrl-V cycle view",
 		"  Esc             close preview / clear search",
 		"  f               cycle harness filter",
 		"  F               clear harness filter",

@@ -1,0 +1,8 @@
+ scope               skill     line   match
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ opencode/user       delta     L2     kubectl rollout status                                        
+ opencode/user       delta     L3     kubectl describe pod xyz
+ opencode/user       delta     L4     finally kubectl logs
+ claude-code/user    alpha     L2     run kubectl apply -f x.yaml
+ claude-code/user    alpha     L3     then kubectl get pods
+ claude-code/project alpha     L2     project-only kubectl tweak

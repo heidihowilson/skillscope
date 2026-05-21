@@ -83,11 +83,18 @@ func DeterministicModel(t *testing.T, width, height int) *app.Model {
 		stubHarness{id: "antigravity", color: lipgloss.Color("#4285F4")},
 	}
 
+	// Each record carries a Raw body too — the search package operates
+	// on Raw, so leaving it empty would make every search-aware golden
+	// test return zero matches. The content is hand-tuned so a query
+	// for "kubectl" produces a deterministic spread of hits across the
+	// fixture: alpha/user gets 2, alpha/project gets 1, delta gets 3,
+	// the others get 0.
 	skills := []scan.SkillRecord{
 		{
 			Name:        "alpha",
 			Description: "first skill",
 			Body:        "alpha body line 1\nalpha body line 2",
+			Raw:         "alpha body line 1\nrun kubectl apply -f x.yaml\nthen kubectl get pods",
 			Path:        "/fixture/home/.claude/skills/alpha/SKILL.md",
 			Scope:       harness.Scope{Harness: "claude-code", Kind: harness.User, Path: "/fixture/home/.claude/skills"},
 			Frontmatter: map[string]any{"name": "alpha", "description": "first skill"},
@@ -96,6 +103,7 @@ func DeterministicModel(t *testing.T, width, height int) *app.Model {
 			Name:        "alpha",
 			Description: "first skill (project)",
 			Body:        "alpha body line 1\nalpha body line 2 changed",
+			Raw:         "alpha body line 1\nproject-only kubectl tweak",
 			Path:        "/fixture/project/.claude/skills/alpha/SKILL.md",
 			Scope:       harness.Scope{Harness: "claude-code", Kind: harness.Project, Path: "/fixture/project/.claude/skills"},
 			Frontmatter: map[string]any{"name": "alpha", "description": "first skill (project)"},
@@ -104,6 +112,7 @@ func DeterministicModel(t *testing.T, width, height int) *app.Model {
 			Name:        "beta",
 			Description: "second skill",
 			Body:        "beta body",
+			Raw:         "beta body",
 			Path:        "/fixture/home/.codex/skills/beta/SKILL.md",
 			Scope:       harness.Scope{Harness: "codex", Kind: harness.User, Path: "/fixture/home/.codex/skills"},
 			Frontmatter: map[string]any{"name": "beta", "description": "second skill"},
@@ -112,6 +121,7 @@ func DeterministicModel(t *testing.T, width, height int) *app.Model {
 			Name:        "gamma",
 			Description: "third skill (with parse error)",
 			Body:        "gamma body",
+			Raw:         "gamma body",
 			Path:        "/fixture/project/.cursor/skills/gamma/SKILL.md",
 			Scope:       harness.Scope{Harness: "cursor", Kind: harness.Project, Path: "/fixture/project/.cursor/skills"},
 			ParseErr:    errStub("bad frontmatter"),
@@ -120,6 +130,7 @@ func DeterministicModel(t *testing.T, width, height int) *app.Model {
 			Name:        "delta",
 			Description: "fourth skill",
 			Body:        "delta body",
+			Raw:         "delta body\nkubectl rollout status\nkubectl describe pod xyz\nfinally kubectl logs",
 			Path:        "/fixture/home/.config/opencode/skills/delta/SKILL.md",
 			Scope:       harness.Scope{Harness: "opencode", Kind: harness.User, Path: "/fixture/home/.config/opencode/skills"},
 		},
@@ -127,6 +138,7 @@ func DeterministicModel(t *testing.T, width, height int) *app.Model {
 			Name:        "epsilon",
 			Description: "fifth skill",
 			Body:        "epsilon body",
+			Raw:         "epsilon body",
 			Path:        "/fixture/home/.antigravity/skills/epsilon/SKILL.md",
 			Scope:       harness.Scope{Harness: "antigravity", Kind: harness.User, Path: "/fixture/home/.antigravity/skills"},
 		},

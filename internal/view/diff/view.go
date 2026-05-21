@@ -27,7 +27,11 @@ func (vv v) Update(m *app.Model, msg tea.Msg) (app.View, tea.Cmd) {
 	return vv, nil
 }
 
-// uniqueNames returns the visible names alphabetically.
+// uniqueNames returns the visible names alphabetically. When the
+// active search-diff-mode is `filter` and a content search is running,
+// names with zero matches across all their scopes are dropped — that's
+// the mode's whole purpose ("great when scanning for a term across many
+// skills"). Other modes leave the row set untouched.
 func uniqueNames(m *app.Model) []string {
 	set := map[string]bool{}
 	for _, sk := range m.FilteredSkills() {
@@ -38,7 +42,32 @@ func uniqueNames(m *app.Model) []string {
 		out = append(out, n)
 	}
 	sort.Strings(out)
+
+	if m.SearchActiveContent() && m.SearchDiffMode == app.SearchDiffFilter {
+		filtered := out[:0]
+		for _, n := range out {
+			if nameHasMatches(m, n) {
+				filtered = append(filtered, n)
+			}
+		}
+		out = filtered
+	}
 	return out
+}
+
+// nameHasMatches reports whether any *currently-visible* record with
+// the given name has at least one content-search hit under the active
+// query. Walking m.FilteredSkills (rather than m.Skills) means a name
+// whose hits live in a harness or scope that's been filtered out
+// won't keep surviving filter-mode — the result aligns with what the
+// user actually sees in the rest of the UI.
+func nameHasMatches(m *app.Model, name string) bool {
+	for _, sk := range m.FilteredSkills() {
+		if sk.Name == name && m.MatchCount(sk) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (vv v) Navigate(m *app.Model, dir int) {
@@ -99,21 +128,26 @@ func (vv v) Render(m *app.Model, width, height int) string {
 	}
 	detailW := width - masterW - 1
 
-	master := renderMaster(names, byName, m.Cursor, masterW, height)
-	detail := renderDetail(names[m.Cursor], byName[names[m.Cursor]], detailW, height)
+	master := renderMaster(m, names, byName, m.Cursor, masterW, height)
+	detail := renderDetail(m, names[m.Cursor], byName[names[m.Cursor]], detailW, height)
 
 	divider := strings.Repeat("│\n", height-1) + "│"
 	dv := lipgloss.NewStyle().Foreground(ui.ColorBorder).Render(divider)
 	return lipgloss.JoinHorizontal(lipgloss.Top, master, dv, detail)
 }
 
-// renderMaster renders the skill list on the left.
-func renderMaster(names []string, byName map[string][]scan.SkillRecord,
+// renderMaster renders the skill list on the left. When the active
+// search-diff-mode is `column`, each row trails a `[N]` hit-count
+// column so users see per-skill match volume without taking the row
+// out of view.
+func renderMaster(m *app.Model, names []string, byName map[string][]scan.SkillRecord,
 	cursor, width, height int,
 ) string {
 	var rows []string
 	rows = append(rows, ui.BoldStyle.Render("skills"))
 	rows = append(rows, ui.DimStyle.Render(strings.Repeat("─", width)))
+
+	showCount := m.SearchActiveContent() && m.SearchDiffMode == app.SearchDiffColumn
 
 	// Scroll window.
 	maxRows := height - 2
@@ -147,11 +181,24 @@ func renderMaster(names []string, byName map[string][]scan.SkillRecord,
 			marker = lipgloss.NewStyle().Foreground(ui.ColorShadow).Render("⇄")
 		}
 
-		label := name
-		if len(label) > width-4 {
-			label = label[:width-5] + "…"
+		// Reserve trailing columns for the hit-count when in column mode.
+		// Format: " ⇄ name           [N]"
+		labelMax := width - 3
+		countSuffix := ""
+		if showCount {
+			total := 0
+			for _, r := range recs {
+				total += m.MatchCount(r)
+			}
+			countSuffix = fmt.Sprintf(" [%d]", total)
+			labelMax -= len(countSuffix)
 		}
-		line := fmt.Sprintf(" %s %-*s", marker, width-3, label)
+
+		label := name
+		if len(label) > labelMax-1 {
+			label = label[:labelMax-2] + "…"
+		}
+		line := fmt.Sprintf(" %s %-*s%s", marker, labelMax, label, countSuffix)
 		if i == cursor {
 			line = ui.SelectedStyle.Render(line)
 		} else if !diffable {
@@ -167,13 +214,27 @@ func renderMaster(names []string, byName map[string][]scan.SkillRecord,
 	return strings.Join(rows, "\n")
 }
 
-// renderDetail renders the diff panel for the given skill name.
-func renderDetail(name string, recs []scan.SkillRecord, width, height int) string {
+// renderDetail renders the diff panel for the given skill name. The
+// `highlight` search-diff-mode adds inline match highlighting (and a
+// "matches: <count>" subtitle) without disturbing the diff layout.
+func renderDetail(m *app.Model, name string, recs []scan.SkillRecord, width, height int) string {
 	if len(recs) == 0 {
 		return ui.DimStyle.Width(width).Height(height).Render("\n  no records")
 	}
 
 	title := ui.BoldStyle.Render("diff: " + name)
+
+	// Highlight mode: surface the aggregate hit count next to the title
+	// so users get an immediate "how interesting is this name?" read.
+	if m.SearchActiveContent() && m.SearchDiffMode == app.SearchDiffHighlight {
+		total := 0
+		for _, r := range recs {
+			total += m.MatchCount(r)
+		}
+		if total > 0 {
+			title += "  " + ui.DimStyle.Render(fmt.Sprintf("(%d matches)", total))
+		}
+	}
 
 	// Pick a harness that has multiple scopes; if none, show single record.
 	groups := map[string][]scan.SkillRecord{}

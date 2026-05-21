@@ -64,3 +64,30 @@ func TestMatrixGolden(t *testing.T) {
 	golden := filepath.Join(findGoldenDir(t), "matrix.golden")
 	viewtest.Compare(t, golden, got)
 }
+
+// TestMatrixGolden_Search captures viz A: when a content search is
+// active, cells switch to heatmap chips with ×N badges. Locks the
+// search-mode rendering so future refactors don't silently drop the
+// badges or change the chip glyph.
+func TestMatrixGolden_Search(t *testing.T) {
+	m := viewtest.DeterministicModel(t, 100, 30)
+	m.Views = app.AllViews()
+	m.SearchQuery = "kubectl"
+
+	var view app.View
+	for _, v := range app.AllViews() {
+		if v.ID() == "matrix" {
+			view = v
+			break
+		}
+	}
+	if view == nil {
+		t.Fatal("matrix view not registered")
+	}
+
+	got := view.Render(m, 100, 30)
+	got = viewtest.StripANSI(got)
+
+	golden := filepath.Join(findGoldenDir(t), "matrix_search_kubectl.golden")
+	viewtest.Compare(t, golden, got)
+}

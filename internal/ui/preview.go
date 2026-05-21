@@ -12,10 +12,76 @@ import (
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/heidihowilson/skillscope/internal/scan"
 	"gopkg.in/yaml.v3"
 )
+
+// LineMatcher is the minimal interface ui needs from a search matcher.
+// Stays a local interface so this package doesn't import internal/search
+// (which would bring chroma + glamour into the matcher's reverse-deps).
+type LineMatcher interface {
+	MatchString(s string) [][2]int
+}
+
+// HighlightMatches returns a copy of lines with every match wrapped in
+// an underlined+bold accent style. ANSI escapes in the input are
+// stripped per-line before matching so we don't confuse the matcher
+// with chroma's color codes, then re-rendered as plain text with only
+// the match highlights — a deliberate trade: while a search is active
+// the user wants matches to dominate visually, not chroma's tokens.
+func HighlightMatches(lines []string, matcher LineMatcher) []string {
+	if matcher == nil {
+		return lines
+	}
+	out := make([]string, len(lines))
+	hi := lipgloss.NewStyle().Bold(true).Underline(true).
+		Foreground(ColorAccent)
+	for i, line := range lines {
+		plain := ansi.Strip(line)
+		ranges := matcher.MatchString(plain)
+		if len(ranges) == 0 {
+			// No matches → preserve the original (possibly chroma-styled) line.
+			out[i] = line
+			continue
+		}
+		var b strings.Builder
+		cur := 0
+		for _, p := range ranges {
+			if p[0] < cur {
+				continue
+			}
+			if p[0] > cur {
+				b.WriteString(plain[cur:p[0]])
+			}
+			b.WriteString(hi.Render(plain[p[0]:p[1]]))
+			cur = p[1]
+		}
+		if cur < len(plain) {
+			b.WriteString(plain[cur:])
+		}
+		out[i] = b.String()
+	}
+	return out
+}
+
+// MatchLines returns the indexes (into lines) of every line that
+// contains at least one match. Stable order — useful as a direct
+// driver for "scroll to first / next match" navigation.
+func MatchLines(lines []string, matcher LineMatcher) []int {
+	if matcher == nil {
+		return nil
+	}
+	var hits []int
+	for i, line := range lines {
+		plain := ansi.Strip(line)
+		if matcher.MatchString(plain) != nil {
+			hits = append(hits, i)
+		}
+	}
+	return hits
+}
 
 // previewCacheCap bounds both the per-Preview rendered cache and the
 // package-level raw-highlight cache. ~256 distinct (skill, width) pairs

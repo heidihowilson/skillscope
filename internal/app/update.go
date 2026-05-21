@@ -173,6 +173,25 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case previewJumpToFirstMatchMsg:
+		// PreviewMatchLines was populated by the most-recent render
+		// pass. Snap PreviewScroll to the first match (if any) and let
+		// the next frame redraw.
+		if len(m.PreviewMatchLines) > 0 {
+			m.PreviewMatch = 0
+			line := m.PreviewMatchLines[0]
+			bodyH := m.previewBodyHeight()
+			if bodyH < 1 {
+				bodyH = 1
+			}
+			target := line - bodyH/2
+			if target < 0 {
+				target = 0
+			}
+			m.PreviewScroll = target
+		}
+		return m, nil
+
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -214,13 +233,20 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "/":
+		// Re-entering search keeps any prior query as the starting buffer
+		// so users can refine without retyping. Empty buffer when no
+		// previous query.
 		m.SearchActive = true
-		m.SearchInput.SetValue("")
+		m.SearchInput.SetValue(m.SearchQuery)
+		m.SearchInput.CursorEnd()
 		m.SearchInput.Focus()
 		return m, textinput.Blink
 
 	case "esc":
-		// Priority: preview > search filter > shadowed-only.
+		// Priority: preview > everything else. With no preview open Esc
+		// is "clear filters" — search query, shadowed-only, and the
+		// search-result view restore all reset together so users have a
+		// single key for "give me back the default state."
 		if m.PreviewMode != ui.PreviewOff {
 			m.PreviewMode = ui.PreviewOff
 			m.PreviewScroll = 0
@@ -228,9 +254,47 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cancelPreviewRender()
 			return m, nil
 		}
+		if m.SearchQuery != "" {
+			m.SearchInput.SetValue("")
+			m.SearchHit = 0
+			m.restoreSearchView()
+		}
 		m.SearchQuery = ""
 		m.ShadowedOnly = false
+		m.ClampCursor()
 		return m, nil
+
+	case "n":
+		// Inside an open preview, n cycles match lines *within* the
+		// file. Outside a preview, it cycles to the next skill hit in
+		// the active view. Either way: requires an active search.
+		if m.SearchQuery != "" {
+			if m.PreviewMode != ui.PreviewOff {
+				m.gotoPreviewMatch(+1)
+				return m, nil
+			}
+			m.gotoSearchHit(+1)
+			return m, m.ensurePreviewRendered()
+		}
+
+	case "N":
+		if m.SearchQuery != "" {
+			if m.PreviewMode != ui.PreviewOff {
+				m.gotoPreviewMatch(-1)
+				return m, nil
+			}
+			m.gotoSearchHit(-1)
+			return m, m.ensurePreviewRendered()
+		}
+
+	case "ctrl+v":
+		// Issue spec: Ctrl-v cycles search-result presentation across
+		// the three visualizations. Only meaningful while search is
+		// active; outside that, v / V already cycle views.
+		if m.SearchQuery != "" {
+			m.cycleSearchView()
+			return m, m.ensurePreviewRendered()
+		}
 
 	case "f":
 		return m.cycleHarnessFilter()
@@ -280,8 +344,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.PreviewMode = ui.PreviewModal
 		m.PreviewScroll = 0
+		m.PreviewMatch = 0
 		m.Focus = FocusMain
-		return m, m.ensurePreviewRendered()
+		return m, tea.Batch(m.ensurePreviewRendered(), m.scrollPreviewToFirstMatchCmd())
 
 	case "P":
 		// Toggle side panel.
@@ -294,7 +359,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.PreviewMode = ui.PreviewSide
 		m.PreviewScroll = 0
-		return m, m.ensurePreviewRendered()
+		m.PreviewMatch = 0
+		return m, tea.Batch(m.ensurePreviewRendered(), m.scrollPreviewToFirstMatchCmd())
 
 	case "g":
 		m.ShadowedOnly = !m.ShadowedOnly
@@ -388,11 +454,43 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Flag modifiers — toggled inside the input so the user can flip
+	// them while typing. The textinput swallows Alt-prefixed keys as
+	// no-ops, so we intercept before forwarding.
 	switch msg.String() {
-	case "esc", "enter":
+	case "esc":
+		// Cancel: clear the query AND exit search mode. Matches the
+		// issue's spec ("Esc exits and clears").
+		m.SearchActive = false
+		m.SearchQuery = ""
+		m.SearchInput.SetValue("")
+		m.SearchInput.Blur()
+		m.SearchHit = 0
+		m.restoreSearchView()
+		m.ClampCursor()
+		return m, m.ensurePreviewRendered()
+	case "enter":
+		// Commit: keep the query but leave input mode. Jump to first hit.
 		m.SearchActive = false
 		m.SearchQuery = m.SearchInput.Value()
 		m.SearchInput.Blur()
+		m.SearchHit = 0
+		m.ClampCursor()
+		m.maybeSwitchToSearchView()
+		return m, m.ensurePreviewRendered()
+	case "alt+c":
+		m.SearchFlags.CaseSensitive = !m.SearchFlags.CaseSensitive
+		m.SearchQuery = m.SearchInput.Value()
+		m.ClampCursor()
+		return m, nil
+	case "alt+w":
+		m.SearchFlags.WholeWord = !m.SearchFlags.WholeWord
+		m.SearchQuery = m.SearchInput.Value()
+		m.ClampCursor()
+		return m, nil
+	case "alt+r":
+		m.SearchFlags.Regex = !m.SearchFlags.Regex
+		m.SearchQuery = m.SearchInput.Value()
 		m.ClampCursor()
 		return m, nil
 	}
@@ -401,6 +499,36 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.SearchQuery = m.SearchInput.Value()
 	m.ClampCursor()
 	return m, cmd
+}
+
+// maybeSwitchToSearchView honours the `--search-view` flag: if the
+// user configured a default view for active searches, switch to it on
+// search commit. The previous view is saved so Esc can restore.
+func (m *Model) maybeSwitchToSearchView() {
+	if m.SearchView == "" {
+		return
+	}
+	for i, v := range m.Views {
+		if v.ID() == m.SearchView {
+			if i != m.ActiveView {
+				m.SearchPrevView = m.ActiveView
+				m.SearchSavedView = true
+				m.setActiveView(i)
+			}
+			return
+		}
+	}
+}
+
+// restoreSearchView reverses maybeSwitchToSearchView on Esc.
+func (m *Model) restoreSearchView() {
+	if !m.SearchSavedView {
+		return
+	}
+	if m.SearchPrevView >= 0 && m.SearchPrevView < len(m.Views) {
+		m.setActiveView(m.SearchPrevView)
+	}
+	m.SearchSavedView = false
 }
 
 func (m *Model) handleOpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -641,6 +769,136 @@ func (m *Model) setActiveView(idx int) {
 	}
 	m.ActiveView = idx
 	m.Cursor = 0
+}
+
+// gotoSearchHit advances the cursor to the next/prev skill in the
+// filtered list. With content search active the filtered list is
+// already ordered by hit count, so simple cursor stepping cycles
+// through hits in the visualisation's natural order — exactly what
+// the issue calls for ("respecting the active view's ordering").
+func (m *Model) gotoSearchHit(dir int) {
+	filtered := m.FilteredSkills()
+	if len(filtered) == 0 {
+		return
+	}
+	if len(m.Views) == 0 || m.ActiveView < 0 || m.ActiveView >= len(m.Views) {
+		return
+	}
+	// Delegating to Navigate keeps view-specific cursor coordinates
+	// consistent (matrix tracks unique names, tree tracks leaves, etc.).
+	// Navigate clamps at edges, so we detect "didn't move" and wrap
+	// manually: jump to a position past the opposite edge, then ask the
+	// view to re-clamp with Navigate(0). That gives true ripgrep-style
+	// cycling without each view needing to expose its own row count.
+	before := m.Cursor
+	v := m.Views[m.ActiveView]
+	v.Navigate(m, dir)
+	if m.Cursor == before {
+		if dir > 0 {
+			m.Cursor = 0
+		} else {
+			m.Cursor = 1<<31 - 1 // re-clamp below pins to last row
+		}
+		v.Navigate(m, 0)
+	}
+	m.PreviewScroll = 0
+	m.SearchHit += dir
+}
+
+// scrollPreviewToFirstMatchCmd returns a tea.Cmd that, on the next
+// frame, snaps PreviewScroll to the first match line of the file. We
+// dispatch via Cmd because PreviewMatchLines is computed by render.go
+// — it isn't populated until the view function runs. The cmd just
+// sends a msg that triggers the snap on receipt.
+func (m *Model) scrollPreviewToFirstMatchCmd() tea.Cmd {
+	if !m.SearchActiveContent() {
+		return nil
+	}
+	return func() tea.Msg { return previewJumpToFirstMatchMsg{} }
+}
+
+// previewJumpToFirstMatchMsg is the post-frame signal that
+// PreviewMatchLines is now populated and we can snap the scroll
+// offset to the first match. Kept private — it's a render-internal
+// handoff, not a public message.
+type previewJumpToFirstMatchMsg struct{}
+
+// gotoPreviewMatch scrolls the preview body so the next/prev match
+// line is centred. PreviewMatchLines is populated by render.go on
+// every frame the preview is open with an active search; this method
+// just advances the PreviewMatch cursor and snaps PreviewScroll.
+//
+// Out-of-bounds steps wrap, ripgrep-style: pressing n past the last
+// match takes you back to the first.
+func (m *Model) gotoPreviewMatch(dir int) {
+	if len(m.PreviewMatchLines) == 0 {
+		return
+	}
+	n := len(m.PreviewMatchLines)
+	m.PreviewMatch = ((m.PreviewMatch+dir)%n + n) % n
+	line := m.PreviewMatchLines[m.PreviewMatch]
+	// Centre the matched line within the visible window when possible.
+	// Subtract a few rows so the match doesn't sit pegged to the top
+	// row of the pane.
+	bodyH := m.previewBodyHeight()
+	if bodyH < 1 {
+		bodyH = 1
+	}
+	target := line - bodyH/2
+	if target < 0 {
+		target = 0
+	}
+	m.PreviewScroll = target
+}
+
+// chromeHeight returns the total row count consumed by the tab bar,
+// toolbar, status bar, and (when search is active) the harness impact
+// strip. Each is one row by construction — kept as a named helper so
+// update.go and render.go can't drift in their layout assumptions.
+func (m *Model) chromeHeight() int {
+	const tabBar, toolbar, statusBar = 1, 1, 1
+	h := tabBar + toolbar + statusBar
+	if m.SearchActiveContent() {
+		h++ // impact bar
+	}
+	return h
+}
+
+// previewBodyHeight returns the inner height available to the
+// preview body for the current preview mode. Mirrors the math in
+// render.go's preview layout so cursor and scroll math stay
+// consistent. Includes the impact-bar row when search is active so
+// n/N centering doesn't drift by one when the bar is shown.
+func (m *Model) previewBodyHeight() int {
+	contentH := m.Height - m.chromeHeight()
+	if contentH < 1 {
+		contentH = 1
+	}
+	switch m.PreviewMode {
+	case ui.PreviewModal:
+		// renderModalPreview sizes the modal off the contentH it
+		// receives — not raw m.Height — so we apply the same scaling
+		// here. Modal inner = modalH - 2 (border+padding); header is
+		// 3 content rows + 1 bottom border = 4.
+		modalH := (contentH*previewModalHeightPercent)/100 + 1
+		return modalH - 6
+	case ui.PreviewSide:
+		// Side preview body = contentH minus the preview header (4
+		// rows including the bottom border).
+		return contentH - 4
+	}
+	return contentH
+}
+
+// cycleSearchView advances the active view among those registered.
+// During search the user is moving between visualizations of the
+// same result set — same semantics as `v` but bound to Ctrl-V so it
+// doesn't conflict with normal navigation inside a wider keymap.
+func (m *Model) cycleSearchView() {
+	if len(m.Views) == 0 {
+		return
+	}
+	m.setActiveView((m.ActiveView + 1) % len(m.Views))
 }
 
 func writableScopes(scopes []harness.Scope) []harness.Scope {
