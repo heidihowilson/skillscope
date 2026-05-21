@@ -135,14 +135,23 @@ type Matcher struct {
 // Compile builds a Matcher from a Query. Returns an error only when
 // Regex is set and the pattern fails to compile — literal queries
 // never fail. Empty queries produce a no-op matcher.
+//
+// Case-insensitive literal queries route through a `(?i)\Q…\E` regex
+// rather than the lowercase-both-sides shortcut. `strings.ToLower` can
+// change a string's byte length for some Unicode runes (e.g. `ẞ` → `ß`
+// is 3 → 2 bytes), which would invalidate the match offsets we hand
+// back to callers and break highlight slicing. The regex engine's
+// case folding stays in lock-step with the original haystack, so
+// offsets remain meaningful at the cost of a tiny per-record compile.
 func Compile(q Query) (*Matcher, error) {
 	m := &Matcher{q: q}
 	if q.Empty() {
 		return m, nil
 	}
-	if q.Flags.Regex || q.Flags.WholeWord {
+	needsRegex := q.Flags.Regex || q.Flags.WholeWord || !q.Flags.CaseSensitive
+	if needsRegex {
 		pat := q.Text
-		if q.Flags.WholeWord && !q.Flags.Regex {
+		if !q.Flags.Regex {
 			pat = regexp.QuoteMeta(pat)
 		}
 		if q.Flags.WholeWord {
@@ -158,12 +167,9 @@ func Compile(q Query) (*Matcher, error) {
 		m.re = re
 		return m, nil
 	}
-	// Literal path.
-	if q.Flags.CaseSensitive {
-		m.literal = q.Text
-	} else {
-		m.literal = strings.ToLower(q.Text)
-	}
+	// Case-sensitive literal path — keep the strings.Index fast path
+	// since offsets line up trivially with the haystack.
+	m.literal = q.Text
 	return m, nil
 }
 
@@ -172,8 +178,8 @@ func (m *Matcher) Query() Query { return m.q }
 
 // MatchString returns all matches in s as (start,end) byte index pairs
 // in s. Returns nil when the query is empty or there are no matches.
-// Allocations are bounded — we return a single slice; the caller can
-// reuse it across iterations if needed.
+// The literal fast path is reserved for case-sensitive plain text;
+// every other mode flows through the compiled regex (see Compile).
 func (m *Matcher) MatchString(s string) [][2]int {
 	if m == nil || m.q.Empty() {
 		return nil
@@ -189,32 +195,26 @@ func (m *Matcher) MatchString(s string) [][2]int {
 		}
 		return out
 	}
-	// Literal path. Case-insensitive: lower-case both sides once,
-	// search lowered; offsets still align with `s` because ToLower in
-	// Go preserves byte length for ASCII and is a documented best-effort
-	// for Unicode (case-insensitive content search isn't a security
-	// boundary, so the rare width-changing fold is acceptable).
-	hay := s
 	needle := m.literal
-	if !m.q.Flags.CaseSensitive {
-		hay = strings.ToLower(s)
-	}
 	if len(needle) == 0 {
 		return nil
 	}
 	var out [][2]int
 	start := 0
 	for {
-		i := strings.Index(hay[start:], needle)
+		i := strings.Index(s[start:], needle)
 		if i < 0 {
 			break
 		}
 		off := start + i
 		out = append(out, [2]int{off, off + len(needle)})
-		// Step forward by 1 rune-byte so we find overlapping matches if
-		// the user really wants them — cheap, predictable, matches grep.
-		start = off + 1
-		if start >= len(hay) {
+		// Step past the full match — non-overlapping semantics, matching
+		// grep/ripgrep and Go's own regexp.FindAllStringIndex. The
+		// case-insensitive path routes through that regex engine, so
+		// keeping the literal path non-overlapping prevents the two
+		// modes from disagreeing on the same input.
+		start = off + len(needle)
+		if start >= len(s) {
 			break
 		}
 	}

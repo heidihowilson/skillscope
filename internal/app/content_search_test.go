@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/sha256"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,11 +14,14 @@ import (
 
 func contentRec(path, name, harnessID string, kind harness.ScopeKind, raw string) scan.SkillRecord {
 	r := scan.SkillRecord{
-		Name:  name,
-		Path:  path,
-		Raw:   raw,
-		Body:  raw,
-		Scope: harness.Scope{Harness: harnessID, Kind: kind, Path: "/scope/" + harnessID},
+		Name: name,
+		Path: path,
+		Raw:  raw,
+		Body: raw,
+		// House rule (CLAUDE.md): all scope paths flow through
+		// filepath.Join — even in tests, since hardcoded `/` separators
+		// have historically broken the Windows build.
+		Scope: harness.Scope{Harness: harnessID, Kind: kind, Path: filepath.Join("/scope", harnessID)},
 	}
 	r.Hash = sha256.Sum256([]byte(raw))
 	return r
@@ -154,6 +158,33 @@ func TestSearchKey_AltCToggleFlags(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}, Alt: true})
 	if m.SearchFlags.Regex == prev {
 		t.Error("alt+r did not toggle Regex")
+	}
+}
+
+// TestGotoSearchHit_Wraps locks the ripgrep-style cycling contract:
+// pressing `n` at the last hit returns to the first, and `N` at the
+// first returns to the last. The previous implementation just
+// delegated to Navigate, which clamps and silently stopped at edges.
+func TestGotoSearchHit_Wraps(t *testing.T) {
+	m := contentSearchModel()
+	m.SearchQuery = "kubectl"
+	// Three views with bounded row counts so Navigate has something
+	// concrete to clamp against. rows=3 matches FilteredSkills, which
+	// returns delta/alpha/gamma under the kubectl query.
+	m.Views = []View{stubView{id: "x", name: "X", key: "1", rows: 3}}
+
+	// Cursor at last row → forward should wrap back to 0.
+	m.Cursor = 2
+	m.gotoSearchHit(+1)
+	if m.Cursor != 0 {
+		t.Errorf("forward at end should wrap to 0, got %d", m.Cursor)
+	}
+
+	// Cursor at first row → backward should wrap to last.
+	m.Cursor = 0
+	m.gotoSearchHit(-1)
+	if m.Cursor != 2 {
+		t.Errorf("backward at start should wrap to last row (2), got %d", m.Cursor)
 	}
 }
 

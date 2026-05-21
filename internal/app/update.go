@@ -786,7 +786,21 @@ func (m *Model) gotoSearchHit(dir int) {
 	}
 	// Delegating to Navigate keeps view-specific cursor coordinates
 	// consistent (matrix tracks unique names, tree tracks leaves, etc.).
-	m.Views[m.ActiveView].Navigate(m, dir)
+	// Navigate clamps at edges, so we detect "didn't move" and wrap
+	// manually: jump to a position past the opposite edge, then ask the
+	// view to re-clamp with Navigate(0). That gives true ripgrep-style
+	// cycling without each view needing to expose its own row count.
+	before := m.Cursor
+	v := m.Views[m.ActiveView]
+	v.Navigate(m, dir)
+	if m.Cursor == before {
+		if dir > 0 {
+			m.Cursor = 0
+		} else {
+			m.Cursor = 1<<31 - 1 // re-clamp below pins to last row
+		}
+		v.Navigate(m, 0)
+	}
 	m.PreviewScroll = 0
 	m.SearchHit += dir
 }

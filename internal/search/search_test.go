@@ -84,7 +84,9 @@ func TestMatchStringLiteral(t *testing.T) {
 		{"case-insensitive default", "Hello World", "world", search.Flags{}, []int{6}},
 		{"case-sensitive miss", "Hello World", "world", search.Flags{CaseSensitive: true}, nil},
 		{"case-sensitive hit", "Hello World", "World", search.Flags{CaseSensitive: true}, []int{6}},
-		{"overlapping", "aaaa", "aa", search.Flags{}, []int{0, 1, 2}},
+		// Non-overlapping semantics (matches grep / ripgrep / Go regexp):
+		// "aa" in "aaaa" matches at 0 and 2, not at 1.
+		{"non-overlapping", "aaaa", "aa", search.Flags{}, []int{0, 2}},
 		{"no match", "abc", "xyz", search.Flags{}, nil},
 		{"empty haystack", "", "x", search.Flags{}, nil},
 		// Whole-word semantics match grep/ripgrep: \b is a transition
@@ -110,6 +112,29 @@ func TestMatchStringLiteral(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMatchStringUnicodeOffsetsValid guards against the "lowercase
+// changes byte length" trap. ẞ (U+1E9E) lowercases to ß (U+00DF) —
+// 3 bytes to 2 — so a naïve ToLower-both-sides literal scan would
+// return offsets into a shorter string that slice the original at
+// invalid positions. The fix routes case-insensitive matching
+// through (?i) regex, where offsets line up with the haystack.
+func TestMatchStringUnicodeOffsetsValid(t *testing.T) {
+	hay := "prefix ẞ suffix needle"
+	m, err := search.Compile(search.Query{Text: "needle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairs := m.MatchString(hay)
+	if len(pairs) != 1 {
+		t.Fatalf("got %d matches, want 1", len(pairs))
+	}
+	// The slice must be valid against the original haystack.
+	got := hay[pairs[0][0]:pairs[0][1]]
+	if got != "needle" {
+		t.Errorf("slice with returned offsets = %q, want %q", got, "needle")
 	}
 }
 

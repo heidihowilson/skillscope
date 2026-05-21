@@ -49,7 +49,10 @@ func TestMatchLinesNilMatcher(t *testing.T) {
 }
 
 func TestHighlightMatchesPreservesOrder(t *testing.T) {
-	matcher, _ := search.Compile(search.Query{Text: "foo"})
+	matcher, err := search.Compile(search.Query{Text: "foo"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	lines := []string{
 		"alpha foo beta",
 		"no match",

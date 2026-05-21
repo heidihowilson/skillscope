@@ -55,10 +55,14 @@ func uniqueNames(m *app.Model) []string {
 	return out
 }
 
-// nameHasMatches reports whether any record with the given name has at
-// least one content-search hit under the current query.
+// nameHasMatches reports whether any *currently-visible* record with
+// the given name has at least one content-search hit under the active
+// query. Walking m.FilteredSkills (rather than m.Skills) means a name
+// whose hits live in a harness or scope that's been filtered out
+// won't keep surviving filter-mode — the result aligns with what the
+// user actually sees in the rest of the UI.
 func nameHasMatches(m *app.Model, name string) bool {
-	for _, sk := range m.Skills {
+	for _, sk := range m.FilteredSkills() {
 		if sk.Name == name && m.MatchCount(sk) > 0 {
 			return true
 		}
