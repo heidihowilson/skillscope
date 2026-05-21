@@ -1,0 +1,30 @@
+Harnesses:  ● claude-code  ● codex  ● cursor  ● opencode  ● antigravity
+
+skill           user                                      project                                   
+────────────────────────────────────────────────────────────────────────────────────────────────────
+alpha           ⬛ ×2                                     ⬛ ×1                                     
+delta           ⬛ ×3                                     ·                                         
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ● present  ◐ shadowed (higher scope wins in same harness)  · absent  ! parse error

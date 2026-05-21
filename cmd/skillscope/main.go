@@ -13,6 +13,7 @@ import (
 	"github.com/heidihowilson/skillscope/internal/app"
 	"github.com/heidihowilson/skillscope/internal/harness"
 	"github.com/heidihowilson/skillscope/internal/scan"
+	"github.com/heidihowilson/skillscope/internal/search"
 
 	// Register harnesses.
 	_ "github.com/heidihowilson/skillscope/internal/harness/antigravity"
@@ -23,6 +24,7 @@ import (
 
 	// Register views (order = key index).
 	_ "github.com/heidihowilson/skillscope/internal/view/diff"
+	_ "github.com/heidihowilson/skillscope/internal/view/hits"
 	_ "github.com/heidihowilson/skillscope/internal/view/matrix"
 	_ "github.com/heidihowilson/skillscope/internal/view/tree"
 )
@@ -31,11 +33,14 @@ var version = "dev"
 
 func main() {
 	var (
-		showVersion = flag.Bool("version", false, "print version and exit")
-		jsonMode    = flag.Bool("json", false, "dump skills as JSON and exit (no TUI)")
-		watchMode   = flag.Bool("watch", false, "live-refresh on filesystem changes (TUI only)")
-		demoHome    = flag.String("demo-home", "", "use this dir as the simulated home dir (for demos)")
-		demoRepo    = flag.String("demo-repo", "", "use this dir as the simulated repo root (for demos)")
+		showVersion       = flag.Bool("version", false, "print version and exit")
+		jsonMode          = flag.Bool("json", false, "dump skills as JSON and exit (no TUI)")
+		watchMode         = flag.Bool("watch", false, "live-refresh on filesystem changes (TUI only)")
+		demoHome          = flag.String("demo-home", "", "use this dir as the simulated home dir (for demos)")
+		demoRepo          = flag.String("demo-repo", "", "use this dir as the simulated repo root (for demos)")
+		searchView        = flag.String("search-view", "", "default view while a search is active (matrix|tree|diff|hits)")
+		searchDefaultFlgs = flag.String("search-default-flags", "", "preset search flags as a compact string (c=case w=word r=regex), e.g. \"cw\"")
+		searchDiffMode    = flag.String("search-diff-mode", "highlight", "diff view's search behavior: highlight|filter|column")
 	)
 	flag.Parse()
 
@@ -80,6 +85,35 @@ func main() {
 	m := app.NewModel(hctx)
 	m.Harnesses = harness.All()
 	m.Views = app.AllViews()
+
+	// Search-config wiring. Unknown values are silently dropped with a
+	// warning so a typo can't break startup — the user lands in defaults
+	// instead.
+	if *searchView != "" {
+		valid := false
+		for _, v := range m.Views {
+			if v.ID() == *searchView {
+				valid = true
+				break
+			}
+		}
+		if valid {
+			m.SearchView = *searchView
+		} else {
+			fmt.Fprintf(os.Stderr, "warn: --search-view=%q is not a registered view (ignored)\n", *searchView)
+		}
+	}
+	if *searchDefaultFlgs != "" {
+		m.SearchFlags = search.ParseFlags(*searchDefaultFlgs)
+	}
+	if *searchDiffMode != "" {
+		switch app.SearchDiffMode(*searchDiffMode) {
+		case app.SearchDiffHighlight, app.SearchDiffFilter, app.SearchDiffColumn:
+			m.SearchDiffMode = app.SearchDiffMode(*searchDiffMode)
+		default:
+			fmt.Fprintf(os.Stderr, "warn: --search-diff-mode=%q invalid (highlight|filter|column); defaulting to highlight\n", *searchDiffMode)
+		}
+	}
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 

@@ -125,12 +125,20 @@ func scopeKindLabel(k harness.ScopeKind) string {
 // (skill_name, scope_kind) slot.
 type cell struct {
 	dots []cellDot
+	// hits is the aggregate match count across all dots in this cell
+	// under the active content-search query. 0 when search is inactive
+	// or this cell has no matches. Drives viz A (count badges).
+	hits int
 }
 
 type cellDot struct {
 	harness  string
 	shadowed bool
 	parseErr bool
+	// hits is the per-record match count for this specific harness
+	// occurrence at this (name, kind). Used for both the cell-level
+	// aggregate and per-dot heatmap intensity.
+	hits int
 }
 
 func (vv v) Render(m *app.Model, width, height int) string {
@@ -169,11 +177,14 @@ func (vv v) Render(m *app.Model, width, height int) string {
 			c = &cell{}
 			table[sk.Name][sk.Scope.Kind] = c
 		}
+		hits := m.MatchCount(sk)
 		c.dots = append(c.dots, cellDot{
 			harness:  sk.Scope.Harness,
 			shadowed: m.IsShadowed(sk),
 			parseErr: sk.ParseErr != nil,
+			hits:     hits,
 		})
+		c.hits += hits
 	}
 	// Stable dot order within a cell: registry order.
 	harnessOrder := map[string]int{}
@@ -259,7 +270,7 @@ func (vv v) Render(m *app.Model, width, height int) string {
 		fmt.Fprintf(&row, "%-*s", nameW, nameLabel)
 
 		for _, k := range visibleKinds {
-			row.WriteString(renderCell(table[name][k], cellW))
+			row.WriteString(renderCell(table[name][k], cellW, m.SearchActiveContent()))
 		}
 
 		line := row.String()
@@ -286,7 +297,13 @@ func (vv v) Render(m *app.Model, width, height int) string {
 
 // renderCell turns a cell into a width-padded string of colored dots.
 // Each dot is the harness color; shadowed = ◐, parse error = ! in red.
-func renderCell(c *cell, width int) string {
+//
+// When searchActive is true the cell switches to "heatmap chip" mode
+// (viz A): cells with zero matches render dimly, cells with matches
+// render brightly and trail an inline ×N badge. The dot glyph swaps to
+// a filled block so the brightness contrast actually reads at terminal
+// resolutions. This is the "scope impact" view the issue calls for.
+func renderCell(c *cell, width int, searchActive bool) string {
 	if c == nil || len(c.dots) == 0 {
 		return lipgloss.NewStyle().
 			Foreground(ui.ColorAbsent).
@@ -304,9 +321,26 @@ func renderCell(c *cell, width int) string {
 		case d.shadowed:
 			glyph = "◐"
 		}
-		dots = append(dots, lipgloss.NewStyle().Foreground(color).Render(glyph))
+		style := lipgloss.NewStyle().Foreground(color)
+		if searchActive {
+			if d.hits == 0 {
+				// Dim dots with no matches so the eye is drawn to those
+				// that do — the whole point of viz A.
+				style = lipgloss.NewStyle().Foreground(ui.ColorAbsent)
+			} else {
+				// Filled block reads as a "chip" against dim neighbours.
+				glyph = "⬛"
+			}
+		}
+		dots = append(dots, style.Render(glyph))
 	}
 	content := strings.Join(dots, " ")
+	if searchActive && c.hits > 0 {
+		// Append ×N badge so users see the exact count.
+		badge := lipgloss.NewStyle().Foreground(ui.ColorAccent).Bold(true).
+			Render(fmt.Sprintf(" ×%d", c.hits))
+		content += badge
+	}
 	// Pad to cell width.
 	pad := width - lipgloss.Width(content)
 	if pad > 0 {

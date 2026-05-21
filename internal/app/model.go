@@ -9,8 +9,25 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/heidihowilson/skillscope/internal/harness"
 	"github.com/heidihowilson/skillscope/internal/scan"
+	"github.com/heidihowilson/skillscope/internal/search"
 	"github.com/heidihowilson/skillscope/internal/ui"
 	"github.com/sahilm/fuzzy"
+)
+
+// SearchDiffMode controls how the diff view renders when a content
+// search is active. The values match the `--search-diff-mode` flag.
+type SearchDiffMode string
+
+const (
+	// SearchDiffHighlight inlines match highlighting in the existing diff
+	// renderer. Non-matching skills still show.
+	SearchDiffHighlight SearchDiffMode = "highlight"
+	// SearchDiffFilter hides skills that have zero matches. Useful when
+	// scanning a term across many skills.
+	SearchDiffFilter SearchDiffMode = "filter"
+	// SearchDiffColumn adds a per-scope hit-count column in the master
+	// list. Keeps non-matching skills visible for context.
+	SearchDiffColumn SearchDiffMode = "column"
 )
 
 // View is the plugin interface for a visualization mode. Each view owns
@@ -126,6 +143,20 @@ type Model struct {
 	ScopeFilterOn bool
 	ShadowedOnly  bool
 
+	// Content search. SearchFlags carries case/word/regex modifiers, set
+	// via Alt-c/w/r in the search input or seeded by `--search-default-flags`.
+	// SearchIndex caches per-record match Results keyed by query
+	// fingerprint and content hash — refreshed once per query change, then
+	// reused across every render. SearchHit is the cursor into the flat
+	// match list for the `n`/`N` hit-cycling commands.
+	SearchFlags     search.Flags
+	SearchIndex     *search.Index
+	SearchHit       int
+	SearchView      string         // default view id during search; "" = no preference
+	SearchDiffMode  SearchDiffMode // default highlight
+	SearchPrevView  int            // view to restore when search clears
+	SearchSavedView bool           // tracks whether SearchPrevView is valid
+
 	// Navigation
 	ActiveView  int
 	Cursor      int // index in FilteredSkills()
@@ -139,6 +170,13 @@ type Model struct {
 	PreviewScroll   int
 	PreviewRendered bool
 	Preview         ui.Preview
+
+	// In-preview match navigation. PreviewMatchLines is the (line index
+	// → contains-a-match?) projection of the currently-shown preview
+	// lines, populated by render.go when search is active. PreviewMatch
+	// is the cursor into that list — n/N inside the modal step it.
+	PreviewMatchLines []int
+	PreviewMatch      int
 
 	// previewCancel cancels the most recent in-flight glamour render. It's
 	// set when ensurePreviewRendered dispatches a goroutine and called when
@@ -178,16 +216,27 @@ func NewModel(ctx harness.Context) *Model {
 	di.CharLimit = 200
 
 	return &Model{
-		HCtx:        ctx,
-		ScopeFilter: harness.User, // not used unless ScopeFilterOn
-		SearchInput: ti,
-		DeleteInput: di,
+		HCtx:           ctx,
+		ScopeFilter:    harness.User, // not used unless ScopeFilterOn
+		SearchInput:    ti,
+		DeleteInput:    di,
+		SearchIndex:    search.NewIndex(),
+		SearchDiffMode: SearchDiffHighlight,
 	}
 }
 
-// FilteredSkills returns skills after applying all active filters. When a
-// search query is set, results are reordered by fuzzy-match score (best
-// first) — equal-score ties keep the scanner's original order.
+// FilteredSkills returns skills after applying all active filters. When
+// a search query is set, the SearchIndex (full-text matches against
+// rec.Raw) takes over: skills with zero hits are dropped, and the
+// remainder is ordered by descending hit count, then alphabetical. When
+// the query produces no full-text hits but the input is non-empty, we
+// fall back to fuzzy matching on name+description so users still get a
+// useful response while typing.
+//
+// The index is refreshed lazily here rather than in handleSearchKey
+// because every consumer of FilteredSkills — views, status bar,
+// hits view — sees the same up-to-date answer with one cache check.
+// Refresh is a no-op when the (query, recs) tuple is unchanged.
 func (m *Model) FilteredSkills() []scan.SkillRecord {
 	var pre []scan.SkillRecord
 	for _, s := range m.Skills {
@@ -206,7 +255,33 @@ func (m *Model) FilteredSkills() []scan.SkillRecord {
 		return pre
 	}
 
-	// fuzzy.Find takes []string + query and returns Matches sorted by score.
+	// Refresh the content-search index for the current query+recs. Done
+	// here so every view + the status bar see the same truth.
+	m.ensureSearchIndex(pre)
+
+	// Content-search path: keep only records with hits, sort by count
+	// descending then by name for a stable display order.
+	if m.SearchIndex != nil && m.SearchIndex.TotalMatches() > 0 {
+		out := make([]scan.SkillRecord, 0, len(pre))
+		for _, s := range pre {
+			if m.SearchIndex.Count(s.Path) > 0 {
+				out = append(out, s)
+			}
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			ci := m.SearchIndex.Count(out[i].Path)
+			cj := m.SearchIndex.Count(out[j].Path)
+			if ci != cj {
+				return ci > cj
+			}
+			return out[i].Name < out[j].Name
+		})
+		return out
+	}
+
+	// Fallback to fuzzy-name search when content search produced nothing.
+	// Avoids the dead-end UX where typing the start of a skill name (which
+	// isn't anywhere in its body) shows an empty list.
 	targets := make([]string, len(pre))
 	for i, s := range pre {
 		targets[i] = s.Name + " " + s.Description
@@ -217,6 +292,67 @@ func (m *Model) FilteredSkills() []scan.SkillRecord {
 		out = append(out, pre[mt.Index])
 	}
 	return out
+}
+
+// ensureSearchIndex refreshes m.SearchIndex for the current query and
+// the supplied (already-pre-filtered) records. The index handles the
+// "same query, same recs" no-op fast path internally; we just call it.
+func (m *Model) ensureSearchIndex(recs []scan.SkillRecord) {
+	if m.SearchIndex == nil {
+		m.SearchIndex = search.NewIndex()
+	}
+	q := search.Query{Text: m.SearchQuery, Flags: m.SearchFlags}
+	// Compile errors only happen with invalid regex — the matcher
+	// surfaces the prior good cache, and the status bar shows the error
+	// elsewhere. We swallow it here because FilteredSkills isn't a
+	// natural place to render errors.
+	_ = m.SearchIndex.Refresh(q, recs)
+}
+
+// MatchCount returns the per-record match count for s under the current
+// query, or 0 when search is inactive. Cheap O(1) lookup once the index
+// is warm.
+func (m *Model) MatchCount(s scan.SkillRecord) int {
+	if m.SearchQuery == "" || m.SearchIndex == nil {
+		return 0
+	}
+	return m.SearchIndex.Count(s.Path)
+}
+
+// MatchResult returns the per-record Result for s — match positions,
+// line numbers, etc. Empty (Count == 0) when no matches.
+func (m *Model) MatchResult(s scan.SkillRecord) search.Result {
+	if m.SearchQuery == "" || m.SearchIndex == nil {
+		return search.Result{}
+	}
+	r, _ := m.SearchIndex.Result(s.Path)
+	return r
+}
+
+// HarnessMatchCounts returns total match count per harness id across
+// the visible (filter-respecting) records. The harness impact bar reads
+// this to render its stacked totals.
+func (m *Model) HarnessMatchCounts() map[string]int {
+	out := map[string]int{}
+	if m.SearchQuery == "" || m.SearchIndex == nil {
+		return out
+	}
+	for _, s := range m.Skills {
+		if len(m.HarnessFilter) > 0 && !m.HarnessFilter[s.Scope.Harness] {
+			continue
+		}
+		if m.ScopeFilterOn && s.Scope.Kind != m.ScopeFilter {
+			continue
+		}
+		out[s.Scope.Harness] += m.SearchIndex.Count(s.Path)
+	}
+	return out
+}
+
+// SearchActiveContent reports whether a non-empty content search is
+// running — i.e. visualisations should turn on their search overlays.
+func (m *Model) SearchActiveContent() bool {
+	return m.SearchQuery != ""
 }
 
 // SelectedSkill returns the currently highlighted skill, or nil. It
