@@ -103,6 +103,34 @@ func TestHarnessMatchCounts(t *testing.T) {
 	}
 }
 
+// TestHarnessMatchCounts_RespectsShadowedOnly guards a regression where
+// the impact bar's totals diverged from what FilteredSkills showed: the
+// bar ignored ShadowedOnly, so toggling `g` + searching displayed
+// inflated counts.
+func TestHarnessMatchCounts_RespectsShadowedOnly(t *testing.T) {
+	// Two records with the same name but different scope precedence;
+	// only the "shadowed" one survives ShadowedOnly mode.
+	m := NewModel(harness.Context{})
+	m.Skills = []scan.SkillRecord{
+		contentRec("/wins", "alpha", "claude-code", harness.User, "kubectl apply"),
+		contentRec("/loses", "alpha", "claude-code", harness.Project, "kubectl apply"),
+	}
+	m.SearchQuery = "kubectl"
+	m.ShadowedOnly = true
+
+	// Sanity: FilteredSkills only returns the shadowed (loser) record.
+	filtered := m.FilteredSkills()
+	if len(filtered) != 1 || filtered[0].Path != "/loses" {
+		t.Fatalf("ShadowedOnly filter wrong: got %v", skillNamesT(filtered))
+	}
+
+	// HarnessMatchCounts must agree — 1 match, not 2.
+	got := m.HarnessMatchCounts()
+	if got["claude-code"] != 1 {
+		t.Errorf("ShadowedOnly should yield 1 match for claude-code, got %d", got["claude-code"])
+	}
+}
+
 func TestSearchKey_AltCToggleFlags(t *testing.T) {
 	m := contentSearchModel()
 	m.SearchActive = true

@@ -332,6 +332,10 @@ func (m *Model) MatchResult(s scan.SkillRecord) search.Result {
 // HarnessMatchCounts returns total match count per harness id across
 // the visible (filter-respecting) records. The harness impact bar reads
 // this to render its stacked totals.
+//
+// All three filters (harness, scope, shadowed-only) must mirror what
+// FilteredSkills applies, otherwise the bar's totals will diverge from
+// what the main view actually shows on screen.
 func (m *Model) HarnessMatchCounts() map[string]int {
 	out := map[string]int{}
 	if m.SearchQuery == "" || m.SearchIndex == nil {
@@ -342,6 +346,9 @@ func (m *Model) HarnessMatchCounts() map[string]int {
 			continue
 		}
 		if m.ScopeFilterOn && s.Scope.Kind != m.ScopeFilter {
+			continue
+		}
+		if m.ShadowedOnly && !m.IsShadowed(s) {
 			continue
 		}
 		out[s.Scope.Harness] += m.SearchIndex.Count(s.Path)

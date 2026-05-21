@@ -837,20 +837,43 @@ func (m *Model) gotoPreviewMatch(dir int) {
 	m.PreviewScroll = target
 }
 
+// chromeHeight returns the total row count consumed by the tab bar,
+// toolbar, status bar, and (when search is active) the harness impact
+// strip. Each is one row by construction — kept as a named helper so
+// update.go and render.go can't drift in their layout assumptions.
+func (m *Model) chromeHeight() int {
+	const tabBar, toolbar, statusBar = 1, 1, 1
+	h := tabBar + toolbar + statusBar
+	if m.SearchActiveContent() {
+		h++ // impact bar
+	}
+	return h
+}
+
 // previewBodyHeight returns the inner height available to the
 // preview body for the current preview mode. Mirrors the math in
-// render.go's preview layout so cursor and scroll math stay consistent.
+// render.go's preview layout so cursor and scroll math stay
+// consistent. Includes the impact-bar row when search is active so
+// n/N centering doesn't drift by one when the bar is shown.
 func (m *Model) previewBodyHeight() int {
+	contentH := m.Height - m.chromeHeight()
+	if contentH < 1 {
+		contentH = 1
+	}
 	switch m.PreviewMode {
 	case ui.PreviewModal:
-		modalH := (m.Height*previewModalHeightPercent)/100 + 1
-		// Header is 4 lines (3 content + bottom border); inner padding adds 2.
+		// renderModalPreview sizes the modal off the contentH it
+		// receives — not raw m.Height — so we apply the same scaling
+		// here. Modal inner = modalH - 2 (border+padding); header is
+		// 3 content rows + 1 bottom border = 4.
+		modalH := (contentH*previewModalHeightPercent)/100 + 1
 		return modalH - 6
 	case ui.PreviewSide:
-		// Side preview spans full content height minus the header band.
-		return m.Height - 6
+		// Side preview body = contentH minus the preview header (4
+		// rows including the bottom border).
+		return contentH - 4
 	}
-	return m.Height
+	return contentH
 }
 
 // cycleSearchView advances the active view among those registered.
