@@ -70,7 +70,7 @@ jobs:
       # errcheck, ineffassign, unused, misspell, unconvert, unparam.
       # Config lives in .golangci.yml at the repo root.
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9.2.0
+        uses: golangci/golangci-lint-action@v9.2.1
         with:
           version: v2.12.2
 
